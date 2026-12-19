@@ -47,6 +47,6 @@ export async function DELETE(_req: Request, ctx: Ctx) {
   const { id: rawId } = await ctx.params;
   const id = Number(rawId);
   if (!Number.isInteger(id)) return Response.json({ error: "Bad id" }, { status: 400 });
-  await db.delete(sessions).where(eq(sessions.id, id)).where(eq(sessions.ownerId, access.user.id));
+  await db.delete(sessions).where(and(eq(sessions.id, id), eq(sessions.ownerId, access.user.id)));
   return Response.json({ ok: true });
 }
