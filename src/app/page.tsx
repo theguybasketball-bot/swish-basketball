@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import AccountMenu from "@/components/AccountMenu";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarCard } from "@/components/CalendarCard";
 import { ChevronIcon, PlusIcon, SparkIcon } from "@/components/icons";
@@ -142,13 +143,16 @@ export default function Home() {
           <p className="eyebrow">{dateHeader}</p>
           <h1 className="mt-1 text-[36px] font-bold leading-none tracking-tight">Swish</h1>
         </div>
-        <Link
+        <div className="flex items-center gap-3">
+          <AccountMenu />
+          <Link
           href="/session"
           aria-label="Start a shooting session"
           className="press mt-1 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black shadow-[0_6px_24px_-6px_rgba(255,255,255,0.45)]"
         >
           <PlusIcon size={20} />
-        </Link>
+          </Link>
+        </div>
       </header>
 
       <div className="flex flex-col gap-4">
