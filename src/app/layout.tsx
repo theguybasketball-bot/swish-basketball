@@ -3,10 +3,10 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Swish — AI Shooting Tracker",
+  title: "Arqos — AI Shooting Tracker",
   description:
-    "Point your camera at the hoop. Swish automatically counts makes and misses, finds the 3-point line and coaches your weak spots.",
-  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Swish" },
+    "Point your camera at the hoop. Arqos automatically counts makes and misses, finds the 3-point line and coaches your weak spots.",
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Arqos" },
 };
 
 export const viewport: Viewport = {
