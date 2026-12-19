@@ -72,6 +72,7 @@ export class ShotEngine {
     private court: Court,
     private frameH: number,
     private onShot: (s: DetectedShot) => void,
+    private options: { threePointEnabled?: boolean; nearOnly?: boolean } = {},
   ) {}
 
   setCourt(c: Court) {
@@ -327,8 +328,17 @@ export class ShotEngine {
       fy = Math.min(this.frameH, rel.y + 9 * dMed);
     }
     const fl = floorDistance(this.court, { x: fx, y: fy });
-    const zone: Zone =
-      fl.feet <= NEAR_BASKET_FT ? "near" : fl.norm >= 1 ? "three" : "mid";
+    // An upward-facing under-rim camera cannot observe the floor or shooter feet.
+    // Never infer a three-pointer from that view: retain close-range event tracking.
+    const zone: Zone = this.options.nearOnly
+      ? "near"
+      : fl.feet <= NEAR_BASKET_FT
+        ? "near"
+        : this.options.threePointEnabled === false
+          ? "mid"
+          : fl.norm >= 1
+            ? "three"
+            : "mid";
 
     const dribbles = this.countDribbles(rel.t, rel.y, dMed);
     const shooterAtRelease = this.personAt(rel.t, rel.x, rel.y);
@@ -352,7 +362,7 @@ export class ShotEngine {
     else shotType = "catch_and_shoot";
 
     // keep a sane clamp on distance for display
-    const distanceFt = Math.round(Math.min(45, fl.feet) * 10) / 10;
+    const distanceFt = this.options.nearOnly ? 0 : Math.round(Math.min(45, fl.feet) * 10) / 10;
 
     return {
       made,
