@@ -196,6 +196,8 @@ export default function SessionRecorder() {
   const [shots, setShots] = useState<LiveShot[]>([]);
   const [elapsed, setElapsed] = useState(0);
   const [ballSeen, setBallSeen] = useState(false);
+  const [ballScanned, setBallScanned] = useState(false);
+  const [ballScanStatus, setBallScanStatus] = useState("Bring your basketball close to the camera. Keep the whole ball visible, then tap Scan basketball.");
   const [flash, setFlash] = useState<{ uid: number; made: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -290,6 +292,8 @@ export default function SessionRecorder() {
           setCourt(fresh);
         }
         detectorRef.current = new ColorBallDetector(PROC_W, Math.round(PROC_W * frameH));
+        setBallScanned(false);
+        setBallScanStatus("Bring your basketball close to the camera. Keep the whole ball visible, then tap Scan basketball.");
         setFacing(face);
         setPhase((p) => (p === "setup" ? "calibrate" : p));
         setLineStatus("Tap Auto-detect, or tap the rim on screen to place it.");
@@ -437,11 +441,11 @@ export default function SessionRecorder() {
       const t = now - t0Ref.current;
       const hint = live ? eng.predict(t) : null;
 
-      let ball = detectorRef.current!.process(img, hint, c.rim.d);
-      if (!ball) {
-        const cb = cocoBallRef.current;
-        if (cb && now - cb.at < 250) ball = cb.obs;
-      }
+      const cb = cocoBallRef.current;
+      // Prefer the semantic sports-ball detection when fresh; the motion-based
+      // detector is the colour-agnostic high-frequency fallback between AI frames.
+      let ball = cb && now - cb.at < 250 ? cb.obs : null;
+      if (!ball) ball = detectorRef.current!.process(img, hint, c.rim.d);
       if (live) eng.update(t, ball);
 
       // trail
@@ -569,6 +573,45 @@ export default function SessionRecorder() {
     }, 40);
   };
 
+  const scanBall = async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) {
+      setBallScanStatus("Camera is not ready yet. Wait a moment and try again.");
+      return;
+    }
+    setBallScanStatus("Scanning… hold the basketball close to the camera and keep it fully visible.");
+    try {
+      const model = await loadCoco();
+      if (!model) {
+        setBallScanStatus("AI model couldn't load. Check your connection and try scanning again.");
+        return;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = COCO_W;
+      canvas.height = Math.round(COCO_W * (vsize?.h ?? video.videoHeight) / (vsize?.w ?? video.videoWidth));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        setBallScanStatus("Couldn't access the camera frame. Please try again.");
+        return;
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const predictions = await model.detect(canvas, 10, 0.25);
+      const candidate = predictions
+        .filter((p) => p.class === "sports ball" && p.score >= 0.35)
+        .filter((p) => Math.max(p.bbox[2] / canvas.width, p.bbox[3] / canvas.width) >= 0.12)
+        .sort((a, b) => b.score - a.score)[0];
+      if (!candidate) {
+        setBallScanned(false);
+        setBallScanStatus("Basketball not recognised yet. Move it a little farther from the lens, keep the entire ball visible, and scan again.");
+        return;
+      }
+      setBallScanned(true);
+      setBallScanStatus("Basketball recognised. Colour-independent tracking is ready.");
+    } catch {
+      setBallScanStatus("Scan failed. Keep the ball visible and try again.");
+    }
+  };
+
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (phaseRef.current !== "calibrate") return;
     if (e.type === "pointermove" && e.buttons === 0) return;
@@ -587,7 +630,7 @@ export default function SessionRecorder() {
   };
 
   const startLive = async () => {
-    if (!vsize) return;
+    if (!vsize || !ballScanned) return;
     const frameH = vsize.h / vsize.w;
     t0Ref.current = performance.now();
     startedAtRef.current = new Date();
@@ -882,6 +925,15 @@ export default function SessionRecorder() {
               </button>
             </div>
 
+            <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5">
+              <p className="text-[13px] font-semibold">Scan your basketball</p>
+              <p className="mt-1 text-[12px] leading-snug text-white/55">Bring the ball close to the camera, about an arm’s length away. Keep the entire ball in view so Arqos can identify its shape and basketball class, regardless of colour.</p>
+              <p className={`mt-2 text-[12px] ${ballScanned ? "text-[#30D158]" : "text-white/55"}`}>{ballScanStatus}</p>
+              <div className="mt-3 flex gap-2">
+                <button onClick={scanBall} className="press flex-1 rounded-full bg-white/15 py-2.5 text-[13px] font-semibold"> {ballScanned ? "Scan again" : "Scan basketball"} </button>
+                {ballScanned && <span className="flex items-center rounded-full bg-[#30D158]/15 px-3 text-[12px] font-semibold text-[#30D158]">Verified</span>}
+              </div>
+            </div>
             <div className="mt-4 grid grid-cols-1 gap-3.5">
               <Slider
                 label="Rim size"
@@ -923,9 +975,10 @@ export default function SessionRecorder() {
               </button>
               <button
                 onClick={startLive}
-                className="press flex-1 rounded-full bg-[#30D158] py-3.5 text-[16px] font-semibold text-black"
+                disabled={!ballScanned}
+                className="press flex-1 rounded-full bg-[#30D158] py-3.5 text-[16px] font-semibold text-black disabled:opacity-35"
               >
-                Start tracking
+                {ballScanned ? "Start tracking" : "Scan ball to continue"}
               </button>
             </div>
           </div>
