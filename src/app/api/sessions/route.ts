@@ -1,15 +1,20 @@
 import { db } from "@/db";
 import { sessions, shots } from "@/db/schema";
+import { requireAccess } from "@/lib/auth/access";
 import { listSessionSummaries, sanitizeShot } from "@/lib/server/queries";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const list = await listSessionSummaries();
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
+  const list = await listSessionSummaries(access.user.id);
   return Response.json({ sessions: list });
 }
 
 export async function POST(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
@@ -41,6 +46,7 @@ export async function POST(req: Request) {
         durationSec,
         cameraFacing: facing,
         isDemo: false,
+        ownerId: access.user.id,
       })
       .returning({ id: sessions.id });
     if (clean.length > 0) {
