@@ -27,7 +27,7 @@ async function narrate(analysis: Analysis, sessionSummary: unknown): Promise<str
           {
             role: "system",
             content:
-              "You are an elite basketball shooting coach. Given a player's shot-type statistics, write a short, encouraging, specific coaching note (max 70 words, no bullet points, no markdown). Name their weakest shot type and give one concrete fix.",
+              "You are an elite basketball shooting coach. Given a player's shot-type statistics, write a short, encouraging, specific coaching note (max 70 words, no bullet points, no markdown). Name the most important weakness and give one concrete technical cue. Be honest when sample sizes are small. The app separately displays a 3-drill plan, so do not invent drills.",
           },
           {
             role: "user",
