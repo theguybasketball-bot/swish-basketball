@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { shots, sessions } from "@/db/schema";
 import { requireAccess } from "@/lib/auth/access";
@@ -36,7 +36,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (Object.keys(patch).length === 0)
     return Response.json({ error: "Nothing to update" }, { status: 400 });
 
-  const [owned] = await db.select({ id: shots.id }).from(shots).innerJoin(sessions, eq(shots.sessionId, sessions.id)).where(eq(shots.id, id)).where(eq(sessions.ownerId, access.user.id));
+  const [owned] = await db.select({ id: shots.id }).from(shots).innerJoin(sessions, eq(shots.sessionId, sessions.id)).where(and(eq(shots.id, id), eq(sessions.ownerId, access.user.id)));
   if (!owned) return Response.json({ error: "Not found" }, { status: 404 });
   await db.update(shots).set(patch).where(eq(shots.id, id));
   return Response.json({ ok: true });
