@@ -1,3 +1,4 @@
+import { SHOT_TYPES } from "./types";
 import type {
   SessionSummaryRow,
   ShotRecord,
@@ -20,14 +21,7 @@ export function makeTally(shots: ShotLike[]): Tally {
 }
 
 export function summarize(shots: ShotLike[]): Summary {
-  const types: ShotType[] = [
-    "catch_and_shoot",
-    "pull_up_1",
-    "pull_up_2",
-    "layup",
-    "floater",
-    "unknown",
-  ];
+  const types: ShotType[] = SHOT_TYPES;
   const byType = {} as Record<ShotType, Tally>;
   for (const t of types) byType[t] = makeTally(shots.filter((s) => s.shotType === t));
   return {
