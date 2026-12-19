@@ -8,6 +8,7 @@ import { fmtPct, tierFor, summarize, type Baseline } from "@/lib/stats";
 import {
   SHOT_TYPE_LABEL,
   SHOT_TYPE_SHORT,
+  SHOT_TYPES,
   TIER_COLOR,
   TIER_LABEL,
   ZONE_LABEL,
@@ -31,14 +32,7 @@ interface InsightPayload {
   engine: string;
 }
 
-const TYPE_ORDER: ShotType[] = [
-  "catch_and_shoot",
-  "pull_up_1",
-  "pull_up_2",
-  "floater",
-  "layup",
-  "unknown",
-];
+const TYPE_ORDER: ShotType[] = SHOT_TYPES;
 
 export default function SummaryClient({ id }: { id: number }) {
   const router = useRouter();
@@ -90,6 +84,20 @@ export default function SummaryClient({ id }: { id: number }) {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ made: !s.made }),
+    });
+    void loadInsights();
+  };
+
+  const updateShotType = async (s: ShotRecord, shotType: ShotType) => {
+    if (!s.id || !data) return;
+    setData({
+      ...data,
+      shots: data.shots.map((x) => (x.id === s.id ? { ...x, shotType } : x)),
+    });
+    await fetch(`/api/shots/${s.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shotType }),
     });
     void loadInsights();
   };
@@ -351,6 +359,18 @@ export default function SummaryClient({ id }: { id: number }) {
                 {selShot.shotType !== "unknown" ? ` · ${selShot.dribbles} dribble${selShot.dribbles === 1 ? "" : "s"}` : ""}
                 {selShot.source === "manual" ? " · added manually" : ""}
               </p>
+              <label className="mt-3 block text-[12px] font-medium text-white/50">
+                Shot classification
+                <select
+                  value={selShot.shotType}
+                  onChange={(e) => void updateShotType(selShot, e.target.value as ShotType)}
+                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#242428] px-3 py-3 text-[14px] text-white"
+                >
+                  {TYPE_ORDER.map((type) => (
+                    <option key={type} value={type}>{SHOT_TYPE_LABEL[type]}</option>
+                  ))}
+                </select>
+              </label>
               <div className="mt-3 flex gap-2">
                 <button
                   onClick={() => toggleShot(selShot)}
