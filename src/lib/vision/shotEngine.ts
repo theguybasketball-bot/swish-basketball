@@ -228,6 +228,50 @@ export class ShotEngine {
     return best && bestD <= 0.6 * best.h ? best : null;
   }
 
+  /**
+   * Estimate the shooter's pre-release movement from person detections.
+   * This deliberately uses conservative thresholds: COCO boxes are not pose
+   * landmarks, so subtle handles and footwork must not be guessed.
+   */
+  private movementBefore(
+    releaseT: number,
+    anchor: PersonObs | null,
+    rim: { x: number; y: number; d: number },
+  ): { away: number; lateral: number; speed: number } {
+    if (!anchor) return { away: 0, lateral: 0, speed: 0 };
+    const endX = anchor.x + anchor.w / 2;
+    const endY = anchor.y + anchor.h;
+    const samples: { t: number; x: number; y: number }[] = [];
+    for (const snap of this.persons) {
+      if (snap.t < releaseT - 1200 || snap.t > releaseT + 80) continue;
+      let best: PersonObs | null = null;
+      let bestD = Infinity;
+      for (const p of snap.list) {
+        const cx = p.x + p.w / 2;
+        const cy = p.y + p.h;
+        const d = Math.hypot(cx - endX, cy - endY);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      if (best && bestD < 0.12) {
+        samples.push({ t: snap.t, x: best.x + best.w / 2, y: best.y + best.h });
+      }
+    }
+    if (samples.length < 2) return { away: 0, lateral: 0, speed: 0 };
+    samples.sort((a, b) => a.t - b.t);
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    const dx = last.x - first.x;
+    const dy = last.y - first.y;
+    const rx = endX - rim.x;
+    const ry = endY - rim.y;
+    const norm = Math.max(1e-5, Math.hypot(rx, ry));
+    // Positive away means shooter moved farther from the hoop before release.
+    const away = (dx * rx + dy * ry) / norm;
+    const lateral = Math.abs(dx * (-ry / norm) + dy * (rx / norm));
+    const seconds = Math.max(0.15, (last.t - first.t) / 1000);
+    return { away, lateral, speed: Math.hypot(dx, dy) / seconds };
+  }
+
   private buildShot(at: Attempt, t: number, made: boolean, confidence: number): DetectedShot {
     const S = this.track.filter(
       (s) => s.t >= at.startT - 2600 && s.t <= at.startT + 800,
@@ -287,6 +331,8 @@ export class ShotEngine {
       fl.feet <= NEAR_BASKET_FT ? "near" : fl.norm >= 1 ? "three" : "mid";
 
     const dribbles = this.countDribbles(rel.t, rel.y, dMed);
+    const shooterAtRelease = this.personAt(rel.t, rel.x, rel.y);
+    const movement = this.movementBefore(rel.t, shooterAtRelease, this.court.rim);
 
     // arc steepness (rise in feet / distance in feet)
     const ppf = arcGeometry(this.court).a / THREE_PT_FT;
@@ -296,6 +342,11 @@ export class ShotEngine {
     let shotType: ShotType;
     if (zone === "near") shotType = "layup";
     else if (fl.feet <= 14 && dribbles >= 1 && arcRatio >= 0.65) shotType = "floater";
+    // Movement labels require a detected shooter and multiple recent person
+    // observations. Otherwise retain the safer dribble-based classification.
+    else if (shooterAtRelease && movement.away >= 0.025 && movement.speed >= 0.018) shotType = "stepback";
+    else if (shooterAtRelease && movement.lateral >= 0.03 && movement.speed >= 0.025) shotType = "side_step";
+    else if (shooterAtRelease && dribbles >= 2 && movement.speed >= 0.055) shotType = "transition_pullup";
     else if (dribbles >= 2) shotType = "pull_up_2";
     else if (dribbles === 1) shotType = "pull_up_1";
     else shotType = "catch_and_shoot";
