@@ -27,7 +27,7 @@ export default function SignInPage() {
       }
       const result=mode==="otp"
         ? await authClient.signIn.emailOtp({email:clean,otp})
-        : await authClient.signIn.email({email:clean,password});
+        : await authClient.signIn.email({email:clean,password,rememberMe:true});
       if(result.error) throw new Error(result.error.message||"Sign-in failed.");
       const access=await fetch("/api/access/me",{cache:"no-store"});
       if(!access.ok){await authClient.signOut();throw new Error("This Arqos account is currently disabled.");}
