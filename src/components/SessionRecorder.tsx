@@ -573,6 +573,14 @@ export default function SessionRecorder() {
     }, 40);
   };
 
+  // Automatically attempt hoop and painted 3-point-line calibration as soon
+  // as the camera enters calibration; the user can still fine-tune manually.
+  useEffect(() => {
+    if (phase !== "calibrate") return;
+    const timer = setTimeout(() => autoDetect(), 900);
+    return () => clearTimeout(timer);
+  }, [phase]);
+
   const scanBall = async () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) {
