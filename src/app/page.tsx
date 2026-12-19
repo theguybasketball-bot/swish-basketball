@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { authClient } from "@/lib/auth/client";
 import { CalendarCard } from "@/components/CalendarCard";
 import { ChevronIcon, PlusIcon, SparkIcon } from "@/components/icons";
 import { Ring } from "@/components/Ring";
@@ -57,6 +59,10 @@ export default function Home() {
 
   const load = useCallback(async () => {
     try {
+      const accessRes = await fetch("/api/access/me", { cache: "no-store" });
+      if (!accessRes.ok) { router.replace("/auth/sign-in"); return; }
+      const accessJson = await accessRes.json() as { role: "owner" | "tester" };
+      setRole(accessJson.role);
       const res = await fetch("/api/sessions", { cache: "no-store" });
       const json = (await res.json()) as { sessions: SessionSummaryRow[] };
       setToday(localDateString());
@@ -72,7 +78,7 @@ export default function Home() {
       setToday(localDateString());
       setSessions([]);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     // initial data fetch on mount; state is only set after the awaited requests resolve
@@ -142,6 +148,9 @@ export default function Home() {
           <p className="eyebrow">{dateHeader}</p>
           <h1 className="mt-1 text-[36px] font-bold leading-none tracking-tight">Arqos</h1>
         </div>
+        <div className="flex items-center gap-2">
+        {role === "owner" && <Link href="/admin" className="rounded-full bg-white/10 px-3 py-2 text-[12px] font-semibold">Admin</Link>}
+        <button onClick={async () => { await authClient.signOut(); router.replace("/auth/sign-in"); }} className="rounded-full bg-white/10 px-3 py-2 text-[12px] font-semibold">Sign out</button>
         <Link
           href="/session"
           aria-label="Start a shooting session"
@@ -149,6 +158,7 @@ export default function Home() {
         >
           <PlusIcon size={20} />
         </Link>
+        </div>
       </header>
 
       <div className="flex flex-col gap-4">
