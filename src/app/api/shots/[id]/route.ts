@@ -1,8 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, shots } from "@/db/schema";
 import { getAuthenticatedUser } from "@/lib/auth/server";
-import { and, inArray } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
