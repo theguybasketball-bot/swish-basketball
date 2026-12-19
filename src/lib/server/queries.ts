@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, shots, type ShotRow, type SessionRow } from "@/db/schema";
 import { summarize } from "@/lib/stats";
@@ -42,9 +42,9 @@ export function sessionToSummaryRow(
   };
 }
 
-export async function listSessionSummaries(): Promise<SessionSummaryRow[]> {
+export async function listSessionSummaries(ownerId: string): Promise<SessionSummaryRow[]> {
   const [allSessions, allShots] = await Promise.all([
-    db.select().from(sessions).orderBy(desc(sessions.startedAt)),
+    db.select().from(sessions).where(eq(sessions.ownerId, ownerId)).orderBy(desc(sessions.startedAt)),
     db.select().from(shots),
   ]);
   const bySession = new Map<number, ShotRecord[]>();

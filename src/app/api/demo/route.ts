@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, shots } from "@/db/schema";
+import { requireAccess } from "@/lib/auth/access";
 import { addDays } from "@/lib/stats";
 import type { ShotType, Zone } from "@/lib/types";
 
@@ -52,6 +53,8 @@ const MAKE_P: Record<ShotType, number> = {
 };
 
 export async function POST(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   let body: { today?: string; tzOffset?: number } = {};
   try {
     body = await req.json();
@@ -69,7 +72,7 @@ export async function POST(req: Request) {
 
   await db.transaction(async (tx) => {
     // wipe previous demo data first so it never stacks
-    await tx.delete(sessions).where(eq(sessions.isDemo, true));
+    await tx.delete(sessions).where(and(eq(sessions.ownerId, access.user.id), eq(sessions.isDemo, true)));
 
     for (let idx = 0; idx < offsets.length; idx++) {
       const off = offsets[idx];
@@ -90,6 +93,7 @@ export async function POST(req: Request) {
           durationSec: nShots * 40,
           cameraFacing: "environment",
           isDemo: true,
+          ownerId: access.user.id,
         })
         .returning({ id: sessions.id });
 
@@ -149,6 +153,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE() {
-  await db.delete(sessions).where(eq(sessions.isDemo, true));
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
+  await db.delete(sessions).where(and(eq(sessions.ownerId, access.user.id), eq(sessions.isDemo, true)));
   return Response.json({ ok: true });
 }
