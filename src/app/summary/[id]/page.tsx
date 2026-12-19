@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import SummaryClient from "@/components/SummaryClient";
 
-export const metadata = { title: "Workout summary — Swish" };
+export const metadata = { title: "Workout summary — Arqos" };
 
 export default async function SummaryPage({
   params,
