@@ -13,6 +13,7 @@ export const sessions = pgTable(
   "sessions",
   {
     id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 255 }),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     // Calendar day in the shooter's own timezone (YYYY-MM-DD)
