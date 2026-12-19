@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, shots } from "@/db/schema";
 import {
@@ -20,7 +20,7 @@ export async function GET(_req: Request, ctx: Ctx) {
   const id = Number(rawId);
   if (!Number.isInteger(id)) return Response.json({ error: "Bad id" }, { status: 400 });
 
-  const [session] = await db.select().from(sessions).where(eq(sessions.id, id)).where(eq(sessions.ownerId, access.user.id));
+  const [session] = await db.select().from(sessions).where(and(eq(sessions.id, id), eq(sessions.ownerId, access.user.id)));
   if (!session) return Response.json({ error: "Not found" }, { status: 404 });
 
   const rows = await db
