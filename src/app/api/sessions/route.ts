@@ -1,15 +1,20 @@
 import { db } from "@/db";
+import { getAuthenticatedUser } from "@/lib/auth/server";
 import { sessions, shots } from "@/db/schema";
 import { listSessionSummaries, sanitizeShot } from "@/lib/server/queries";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const list = await listSessionSummaries();
+  const user = await getAuthenticatedUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const list = await listSessionSummaries(user.id);
   return Response.json({ sessions: list });
 }
 
 export async function POST(req: Request) {
+  const user = await getAuthenticatedUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
@@ -35,6 +40,7 @@ export async function POST(req: Request) {
     const [row] = await tx
       .insert(sessions)
       .values({
+        userId: user.id,
         startedAt,
         endedAt: Number.isNaN(endedAt.getTime()) ? new Date() : endedAt,
         localDate,
