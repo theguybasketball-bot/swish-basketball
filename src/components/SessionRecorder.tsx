@@ -61,7 +61,7 @@ function drawOverlay(
   bw: number,
   bh: number,
   court: Court,
-  opts: { phase: Phase; trail: TrailPt[]; ball: BallObs | null; tracking: boolean },
+  opts: { phase: Phase; trail: TrailPt[]; ball: BallObs | null; tracking: boolean; showThreePoint: boolean; underRim: boolean },
 ) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   if (cv.width !== Math.round(bw * dpr) || cv.height !== Math.round(bh * dpr)) {
@@ -75,6 +75,8 @@ function drawOverlay(
   const S = bw;
   const g = arcGeometry(court);
 
+  // Hide floor markings in ball-and-hoop-only mode.
+  if (opts.showThreePoint) {
   // faint full ellipse (the 3pt circle on the floor)
   ctx.save();
   ctx.setLineDash([4, 7]);
@@ -124,7 +126,8 @@ function drawOverlay(
   ctx.fillStyle = "rgba(10,132,255,1)";
   ctx.fillText("3-POINT LINE", Math.max(40, Math.min(bw - 40, lx)), Math.max(14, Math.min(bh - 8, ly)));
 
-  // rim
+  }
+  // Rim marker can be virtual when the camera is mounted beneath the basket.
   const rx = court.rim.x * S;
   const ry = court.rim.y * S;
   const rw = (court.rim.d * S) / 2;
@@ -150,7 +153,7 @@ function drawOverlay(
     ctx.stroke();
     ctx.fillStyle = "#FF9F0A";
     ctx.textAlign = "center";
-    ctx.fillText("RIM", rx, ry - rw * 0.4 - 15);
+    ctx.fillText(opts.underRim ? "VIRTUAL HOOP" : "RIM", rx, ry - rw * 0.4 - 15);
   }
 
   // ball + trail
@@ -192,6 +195,9 @@ export default function SessionRecorder() {
   const [box, setBox] = useState({ w: 320, h: 240 });
   const [court, setCourt] = useState<Court>(() => defaultCourt(0.75));
   const [lineStatus, setLineStatus] = useState("");
+  const [cameraPlacement, setCameraPlacement] = useState<"standard" | "under_rim">("standard");
+  const [threePointEnabled, setThreePointEnabled] = useState(true);
+  const [lineChoiceRequired, setLineChoiceRequired] = useState(false);
   const [aiStatus, setAiStatus] = useState<"idle" | "loading" | "ready" | "off">("idle");
   const [shots, setShots] = useState<LiveShot[]>([]);
   const [elapsed, setElapsed] = useState(0);
@@ -463,6 +469,8 @@ export default function SessionRecorder() {
         trail,
         ball,
         tracking: !!(live && eng.tracking),
+        showThreePoint: threePointEnabled,
+        underRim: cameraPlacement === "under_rim",
       });
     };
     raf = requestAnimationFrame(tick);
@@ -470,7 +478,7 @@ export default function SessionRecorder() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [vsize, phase]);
+  }, [vsize, phase, threePointEnabled, cameraPlacement]);
 
   // AI loop: people (shooter position) + extra ball detections
   useEffect(() => {
@@ -555,6 +563,12 @@ export default function SessionRecorder() {
     setTimeout(() => {
       let rim = courtRef.current.rim;
       let rimFound = rimManualRef.current;
+      if (cameraPlacement === "under_rim") {
+        setThreePointEnabled(false);
+        setLineChoiceRequired(true);
+        setLineStatus("Under-rim view selected. Drag the virtual hoop marker to the ball's passage point. The floor's 3-point line is outside this view.");
+        return;
+      }
       if (!rimManualRef.current) {
         const found = findRim(img);
         if (found) {
@@ -564,12 +578,17 @@ export default function SessionRecorder() {
       }
       const fit = fitArc(computeRidges(img), rim);
       updateCourt(() => ({ rim, arc: fit.arc }));
-      if (rimFound && fit.detected) setLineStatus("Hoop and 3-point line found. Fine-tune with the sliders if needed.");
-      else if (rimFound)
-        setLineStatus("Hoop set. The 3-point line is estimated, so line it up with the painted line using the sliders.");
-      else if (fit.detected)
-        setLineStatus("Found a line, but tap the rim to make sure the hoop is in the right place.");
-      else setLineStatus("Couldn't spot the hoop automatically. Tap the rim on screen, then run Auto-detect again.");
+      if (rimFound && fit.detected) {
+        setThreePointEnabled(true);
+        setLineChoiceRequired(false);
+        setLineStatus("Hoop and 3-point line found. Fine-tune with the sliders if needed.");
+      } else {
+        setThreePointEnabled(false);
+        setLineChoiceRequired(true);
+        setLineStatus(rimFound
+          ? "Hoop found, but Arqos couldn't confidently find the 3-point line. Choose a tracking mode below."
+          : "Couldn't confidently find the hoop and 3-point line. Choose a fallback below or tap the hoop position on screen.");
+      }
     }, 40);
   };
 
@@ -642,7 +661,10 @@ export default function SessionRecorder() {
     const frameH = vsize.h / vsize.w;
     t0Ref.current = performance.now();
     startedAtRef.current = new Date();
-    engineRef.current = new ShotEngine(courtRef.current, frameH, onEngineShot);
+    engineRef.current = new ShotEngine(courtRef.current, frameH, onEngineShot, {
+      threePointEnabled,
+      nearOnly: cameraPlacement === "under_rim",
+    });
     shotsRef.current = [];
     setShots([]);
     setElapsed(0);
@@ -862,8 +884,10 @@ export default function SessionRecorder() {
 
               <ol className="mt-7 space-y-3 text-[14px] text-white/75">
                 {[
-                  "Prop your phone up so the rim, and ideally the 3-point line, is in frame. Behind or beside the basket works best.",
-                  "Pick a camera and allow access. We'll find the hoop and the 3-point line for you.",
+                  cameraPlacement === "under_rim"
+                    ? "Mount your phone safely beneath the basket, pointing upward. The rim can stay outside the frame; align a virtual hoop marker with the ball's path."
+                    : "Prop your phone so the rim and floor are visible. A side or diagonal court view works best for 3-point detection.",
+                  "Arqos will try to detect the hoop and 3-point line. If line detection fails, choose close-range-only tracking or manually map the line.",
                   "Start tracking and shoot. Fix any mistake with the Flip and Undo buttons.",
                 ].map((t, i) => (
                   <li key={i} className="flex gap-3">
@@ -874,6 +898,23 @@ export default function SessionRecorder() {
                   </li>
                 ))}
               </ol>
+
+              <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.05] p-3">
+                <p className="text-[13px] font-semibold">Camera placement</p>
+                <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.08] p-1">
+                  {(["standard", "under_rim"] as const).map((mode) => (
+                    <button key={mode} onClick={() => setCameraPlacement(mode)}
+                      className={`press rounded-lg px-2 py-2.5 text-[12px] font-semibold ${cameraPlacement === mode ? "bg-white text-black" : "text-white/65"}`}>
+                      {mode === "standard" ? "Rim in view" : "Under the rim"}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] leading-snug text-white/45">
+                  {cameraPlacement === "under_rim"
+                    ? "The rim can stay outside the frame. Arqos uses a virtual hoop marker. 3PT distance cannot be measured from an upward-only view."
+                    : "Keep the hoop and court floor visible for automatic or manual 3-point calibration."}
+                </p>
+              </div>
 
               <div className="mt-8 grid grid-cols-2 gap-1 rounded-2xl bg-white/[0.08] p-1">
                 {(["environment", "user"] as Facing[]).map((f) => (
@@ -942,6 +983,32 @@ export default function SessionRecorder() {
                 {ballScanned && <span className="flex items-center rounded-full bg-[#30D158]/15 px-3 text-[12px] font-semibold text-[#30D158]">Verified</span>}
               </div>
             </div>
+            {lineChoiceRequired && (
+              <div className="mt-4 rounded-2xl border border-[#0A84FF]/30 bg-[#0A84FF]/10 p-3.5">
+                <p className="text-[13px] font-semibold">3-point line not detected</p>
+                <p className="mt-1 text-[12px] leading-snug text-white/60">
+                  {cameraPlacement === "under_rim"
+                    ? "The floor line is outside this camera view. Choose ball + hoop tracking, or switch to a court-facing view to map the 3-point line manually."
+                    : "Continue with close-range tracking only, or manually align the 3-point arc using the sliders."}
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button onClick={() => {
+                    setThreePointEnabled(false);
+                    setLineChoiceRequired(false);
+                    setLineStatus("Ball + hoop tracking enabled. 3PT tracking is off; close-range tracking remains available.");
+                  }} className="press rounded-xl bg-white/15 px-3 py-3 text-[12px] font-semibold">Ball + hoop only</button>
+                  <button onClick={() => {
+                    if (cameraPlacement === "under_rim") {
+                      setCameraPlacement("standard");
+                      setLineStatus("Switch to a side or diagonal court view, then align the 3-point arc with the sliders.");
+                    }
+                    setThreePointEnabled(true);
+                    setLineChoiceRequired(false);
+                  }} className="press rounded-xl bg-[#0A84FF] px-3 py-3 text-[12px] font-semibold text-white">Manually map 3PT</button>
+                </div>
+                <p className="mt-2 text-[10.5px] leading-snug text-white/45">Ball + hoop only disables 3-point classification but retains close-range tracking. Manual mapping requires the court floor to be visible.</p>
+              </div>
+            )}
             <div className="mt-4 grid grid-cols-1 gap-3.5">
               <Slider
                 label="Rim size"
@@ -957,7 +1024,10 @@ export default function SessionRecorder() {
                 max={3}
                 step={0.01}
                 value={court.arc.a}
-                onChange={(v) => updateCourt((c) => ({ ...c, arc: { ...c.arc, a: v } }))}
+                onChange={(v) => {
+                  setThreePointEnabled(true);
+                  updateCourt((c) => ({ ...c, arc: { ...c.arc, a: v } }));
+                }}
               />
               <Slider
                 label="Line depth"
@@ -965,18 +1035,22 @@ export default function SessionRecorder() {
                 max={0.92}
                 step={0.01}
                 value={court.arc.e}
-                onChange={(v) => updateCourt((c) => ({ ...c, arc: { ...c.arc, e: v } }))}
+                onChange={(v) => {
+                  setThreePointEnabled(true);
+                  updateCourt((c) => ({ ...c, arc: { ...c.arc, e: v } }));
+                }}
               />
             </div>
 
             <div className="mt-4 flex items-center gap-3">
               <button
-                onClick={() =>
+                onClick={() => {
+                  setThreePointEnabled(true);
                   updateCourt((c) => ({
                     ...c,
                     arc: { ...c.arc, side: c.arc.side === "lower" ? "upper" : "lower" },
-                  }))
-                }
+                  }));
+                }}
                 className="press rounded-full bg-white/10 px-4 py-3 text-[13px] font-semibold"
               >
                 Flip arc
