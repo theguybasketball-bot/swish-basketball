@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, shots } from "@/db/schema";
 import { requireAccess } from "@/lib/auth/access";
@@ -72,8 +72,7 @@ export async function POST(req: Request) {
 
   await db.transaction(async (tx) => {
     // wipe previous demo data first so it never stacks
-    await tx.delete(sessions).where(eq(sessions.ownerId, access.user.id));
-    await tx.delete(sessions).where(eq(sessions.isDemo, true));
+    await tx.delete(sessions).where(and(eq(sessions.ownerId, access.user.id), eq(sessions.isDemo, true)));
 
     for (let idx = 0; idx < offsets.length; idx++) {
       const off = offsets[idx];
@@ -156,7 +155,6 @@ export async function POST(req: Request) {
 export async function DELETE() {
   const access = await requireAccess();
   if (!access.ok) return access.response;
-  await db.delete(sessions).where(eq(sessions.ownerId, access.user.id));
-  await db.delete(sessions).where(eq(sessions.isDemo, true));
+  await db.delete(sessions).where(and(eq(sessions.ownerId, access.user.id), eq(sessions.isDemo, true)));
   return Response.json({ ok: true });
 }
