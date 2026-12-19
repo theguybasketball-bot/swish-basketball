@@ -89,7 +89,7 @@ const COACHING: Partial<Record<ShotType | "three" | "mid", CoachPlan>> = {
   },
   power_finish: {
     tip: "Gather securely, stay balanced through the take-off and finish strongly without rushing the release.",
-    drills: ["Two-foot jump-stop finishes: 3 sets of 6 from both sides.", "Strong-hand and weak-hand power layups: 8 attempts each hand.", "Pad-free controlled contact simulation with a partner holding a pool noodle only if supervised: 2 sets of 6 each side."],
+    drills: ["Two-foot jump-stop finishes: 3 sets of 6 from both sides.", "Strong-hand and weak-hand power layups: 8 attempts each hand.", "Controlled two-foot finishes from both sides: 2 sets of 6, focusing on a secure gather and balanced landing."],
   },
   fadeaway: {
     tip: "Create separation without losing your line to the basket. Keep your upper body controlled and land balanced.",
