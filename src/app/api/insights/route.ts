@@ -1,5 +1,6 @@
-import { desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
+import { getAuthenticatedUser } from "@/lib/auth/server";
 import { sessions, shots } from "@/db/schema";
 import { analyze, type Analysis } from "@/lib/insights";
 import { rowToShot } from "@/lib/server/queries";
@@ -59,6 +60,8 @@ async function narrate(analysis: Analysis, sessionSummary: unknown): Promise<str
 }
 
 export async function GET(req: Request) {
+  const user = await getAuthenticatedUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const url = new URL(req.url);
   const raw = url.searchParams.get("sessionId");
   let sessionId: number;
@@ -67,6 +70,7 @@ export async function GET(req: Request) {
     const [latest] = await db
       .select({ id: sessions.id })
       .from(sessions)
+      .where(eq(sessions.userId, user.id))
       .orderBy(desc(sessions.startedAt))
       .limit(1);
     if (!latest) return Response.json({ analysis: null, narrative: null, sessionId: null });
@@ -77,9 +81,13 @@ export async function GET(req: Request) {
       return Response.json({ error: "Bad sessionId" }, { status: 400 });
   }
 
+  const [ownedSession] = await db.select({ id: sessions.id }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.userId, user.id)));
+  if (!ownedSession) return Response.json({ error: "Not found" }, { status: 404 });
+  const userSessions = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, user.id));
+  const userSessionIds = userSessions.map((s) => s.id);
   const [sessionRows, historyRows] = await Promise.all([
     db.select().from(shots).where(eq(shots.sessionId, sessionId)),
-    db.select().from(shots).where(ne(shots.sessionId, sessionId)),
+    userSessionIds.length ? db.select().from(shots).where(and(ne(shots.sessionId, sessionId), inArray(shots.sessionId, userSessionIds))) : Promise.resolve([]),
   ]);
   const sessionShots = sessionRows.map(rowToShot);
   const history = historyRows.map(rowToShot);
