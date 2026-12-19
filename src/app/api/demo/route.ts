@@ -1,5 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { getAuthenticatedUser } from "@/lib/auth/server";
 import { sessions, shots } from "@/db/schema";
 import { addDays } from "@/lib/stats";
 import type { ShotType, Zone } from "@/lib/types";
@@ -37,6 +38,8 @@ const MAKE_P: Record<ShotType, number> = {
 };
 
 export async function POST(req: Request) {
+  const user = await getAuthenticatedUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   let body: { today?: string; tzOffset?: number } = {};
   try {
     body = await req.json();
@@ -54,7 +57,7 @@ export async function POST(req: Request) {
 
   await db.transaction(async (tx) => {
     // wipe previous demo data first so it never stacks
-    await tx.delete(sessions).where(eq(sessions.isDemo, true));
+    await tx.delete(sessions).where(and(eq(sessions.isDemo, true), eq(sessions.userId, user.id)));
 
     for (let idx = 0; idx < offsets.length; idx++) {
       const off = offsets[idx];
@@ -69,6 +72,7 @@ export async function POST(req: Request) {
       const [row] = await tx
         .insert(sessions)
         .values({
+          userId: user.id,
           startedAt: started,
           endedAt: new Date(started.getTime() + nShots * 40000),
           localDate: date,
@@ -134,6 +138,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE() {
-  await db.delete(sessions).where(eq(sessions.isDemo, true));
+  const user = await getAuthenticatedUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  await db.delete(sessions).where(and(eq(sessions.isDemo, true), eq(sessions.userId, user.id)));
   return Response.json({ ok: true });
 }
