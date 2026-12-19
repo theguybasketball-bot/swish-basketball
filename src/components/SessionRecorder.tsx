@@ -260,7 +260,7 @@ export default function SessionRecorder() {
       setError(null);
       setBusy(true);
       if (!navigator.mediaDevices?.getUserMedia) {
-        setError("Camera access isn't available here. Open Swish over HTTPS in a modern browser.");
+        setError("Camera access isn't available here. Open Arqos over HTTPS in a modern browser.");
         setBusy(false);
         return;
       }
@@ -805,7 +805,7 @@ export default function SessionRecorder() {
                 We&apos;ll count.
               </h1>
               <p className="mt-3 text-[15px] leading-snug text-white/55">
-                Swish watches the hoop through your camera and automatically logs every make and miss,
+                Arqos watches the hoop through your camera and automatically logs every make and miss,
                 where you shot from and what kind of shot it was.
               </p>
 
