@@ -8,12 +8,10 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const ZONES = new Set(["near", "mid", "three", "unknown"]);
 const TYPES = new Set([
-  "catch_and_shoot",
-  "pull_up_1",
-  "pull_up_2",
-  "layup",
-  "floater",
-  "unknown",
+  "catch_and_shoot", "pull_up_1", "pull_up_2", "stepback", "side_step",
+  "off_screen", "relocation", "transition_pullup", "layup", "reverse_layup",
+  "euro_step", "floater", "finger_roll", "power_finish", "fadeaway",
+  "turnaround", "hook", "post_fade", "free_throw", "putback", "unknown",
 ]);
 
 export async function PATCH(req: Request, ctx: Ctx) {
