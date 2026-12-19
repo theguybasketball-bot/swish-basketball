@@ -1,4 +1,4 @@
-import { SHOT_TYPE_LABEL, type ShotRecord, type ShotType } from "./types";
+import { SHOT_TYPE_LABEL, SHOT_TYPES, type ShotRecord, type ShotType } from "./types";
 
 type ShotLike = Pick<ShotRecord, "made" | "zone" | "shotType">;
 
@@ -6,14 +6,14 @@ export interface Insight {
   key: string;
   kind: "type" | "zone";
   label: string;
-  attempts: number; // all-time incl. this session
+  attempts: number;
   makes: number;
   pct: number;
   sessionAttempts: number;
   sessionMakes: number;
   sessionPct: number | null;
   baselinePct: number;
-  delta: number; // shrunk pct - baseline (points)
+  delta: number;
   severity: "weak" | "steady" | "strong";
   tip: string;
   drills: string[];
@@ -30,59 +30,102 @@ export interface Analysis {
   strongest: Insight | null;
 }
 
-const COACHING: Record<string, { tip: string; drills: string[] }> = {
+type CoachPlan = { tip: string; drills: string[] };
+
+// Three practical drills per category. Detailed movement labels are user-confirmed
+// in the shot log; the camera does not pretend to identify moves it cannot see.
+const COACHING: Partial<Record<ShotType | "three" | "mid", CoachPlan>> = {
   catch_and_shoot: {
-    tip: "Your feet and hands need to be ready before the ball arrives. Hips down, shot pocket loaded, one smooth motion.",
-    drills: [
-      "Spot-up from 5 spots: 5 makes per spot, partner or wall passes",
-      "Hop-step catch: land on both feet already square to the rim",
-    ],
+    tip: "Prepare before the pass arrives: show your hands, get your feet organised early and flow straight into the release.",
+    drills: ["5-spot catch-and-shoot: make 5 from each spot; track left and right sides separately.", "Quick-trigger partner or wall passes: 5 sets of 6 shots, balanced landing and consistent release.", "Relocation shooting: pass, move to a new window, catch and shoot for 3 rounds of 8."],
   },
   pull_up_1: {
-    tip: "One-dribble pull-ups break down when the gather is rushed. Plant hard on the last dribble and rise straight up.",
-    drills: [
-      "1-dribble pull-up from the elbows, left and right, 10 each",
-      "Hesitation + 1 dribble stop: focus on balance before shooting",
-    ],
+    tip: "Your one-dribble pull-up needs a clean last dribble and controlled stop. Keep the ball tight and rise without drifting.",
+    drills: ["Elbow one-dribble pull-ups: 10 attempts going left and 10 going right.", "Wing pull-up series: alternate a 1-2 stop and a hop stop for 3 sets of 6.", "Game-speed closeout read: attack one dribble, stop behind the elbow and shoot for 2 sets of 8."],
   },
   pull_up_2: {
-    tip: "Off-the-dribble shots need a quicker, lower gather. Keep the ball tight and finish with a balanced base.",
-    drills: [
-      "2-dribble pull-up from the wings, 8 makes each side",
-      "Dribble-to-stop, no hop: land on a one-two step and rise",
-    ],
+    tip: "Build rhythm through multiple dribbles without letting the gather get loose. Decelerate before you rise.",
+    drills: ["Two-dribble pull-ups from both wings: 8 attempts per side.", "Change-of-pace into pull-up: alternate hesitation and crossover entries for 3 sets of 6.", "Retreat-to-attack series: retreat dribble, re-attack and pull up for 2 sets of 8."],
   },
-  floater: {
-    tip: "Floaters are touch shots. Release high and soft, off one foot, and let it arc over the rim instead of pushing it.",
-    drills: [
-      "Running floaters from 6–10 ft, both sides, 10 each",
-      "Tear-drop touch: finish over a chair with a soft high arc",
-    ],
+  stepback: {
+    tip: "Create space while keeping your base underneath you. Prioritise balance and a repeatable landing over jumping farther back.",
+    drills: ["Stationary stepback footwork into a balanced shot: 3 sets of 5 each direction.", "One-dribble stepback from both wings: 8 attempts per side, record makes and misses.", "Stepback decision drill: alternate stepback and straight-drive reads for 3 rounds of 6."],
+  },
+  side_step: {
+    tip: "Keep your shoulders and hips aligned after moving laterally. Avoid fading away from the target.",
+    drills: ["One-step lateral shot prep: 3 sets of 6 moving each direction.", "Corner-to-wing side-step shots: 10 attempts each side.", "Closeout escape drill: catch, one side-step and shoot for 3 rounds of 5."],
+  },
+  off_screen: {
+    tip: "Your footwork coming off the screen should bring you into the catch ready to shoot, without extra adjustment steps.",
+    drills: ["Curl-cut into a catch-and-shoot: 3 sets of 6 from each side.", "Flare-cut shooting: 10 shots drifting away from the screen on each side.", "Pin-down footwork reps: 2 sets of 8, focus on arriving balanced and showing a target hand."],
+  },
+  relocation: {
+    tip: "Move into open space after the pass or drive, then get your feet set before the ball reaches you.",
+    drills: ["Pass-and-relocate 5-spot series: 3 rounds of 5 shots.", "Drive-and-kick simulation: drift to the corner or lift to the wing, then shoot 8 from each spot.", "Relocation sprint-to-set: move between two spots and shoot on the catch for 3 sets of 6."],
+  },
+  transition_pullup: {
+    tip: "Control your speed before the pull-up. A clean deceleration lets you get into your normal shooting mechanics in transition.",
+    drills: ["Full-court push into a free-throw-line pull-up: 8 attempts from each side.", "Change-of-speed transition pull-up: alternate fast and controlled approaches for 3 sets of 6.", "Transition decision series: alternate pull-up and rim finish based on a visual cue for 2 rounds of 8."],
   },
   layup: {
-    tip: "Near-basket misses are usually pace and angle. Use the backboard, shoot high off the glass, and finish through contact.",
-    drills: [
-      "Mikan drill: 20 makes alternating hands",
-      "Angle layups from both wings using the top corner of the square",
-    ],
+    tip: "Improve your approach angle, take-off footwork and soft touch. Practise both hands so defenders cannot force you to one side.",
+    drills: ["Mikan drill: 20 makes alternating sides and hands.", "Full-speed layups: 10 right-hand and 10 left-hand finishes from the wings.", "Stride-stop and finish: 3 sets of 6, alternating one-foot and two-foot take-offs."],
+  },
+  reverse_layup: {
+    tip: "Use the rim as protection and focus on a soft finish with the outside hand as you move underneath the basket.",
+    drills: ["Baseline reverse finishes: 8 attempts from each side.", "Reverse Mikan: 3 sets of 10 alternating hands.", "Under-rim footwork series: approach from both wings and finish reverse for 2 sets of 8."],
+  },
+  euro_step: {
+    tip: "Make the two steps distinct and controlled. Sell the first direction, then change direction without travelling.",
+    drills: ["Slow Euro-step footwork without a finish: 3 sets of 5 each side.", "Euro-step layups from both elbows: 8 attempts each direction.", "Cone-read Euro step: attack either side of a marker and finish for 3 rounds of 6."],
+  },
+  floater: {
+    tip: "Develop touch and a high release. Use a soft arc rather than pushing the ball hard toward the rim.",
+    drills: ["One-foot floaters from 5–10 feet: 10 makes from each side.", "Two-foot stop floaters: 3 sets of 6 from the middle lane.", "Runner-to-floater progression: start close and gradually move back while keeping the same soft touch, 15 total attempts."],
+  },
+  finger_roll: {
+    tip: "Extend through your fingers and keep the release soft. Focus on touch and choosing the correct side of the rim.",
+    drills: ["Stationary finger rolls from both sides: 10 makes each hand.", "Walking finger-roll series: 3 sets of 6 from alternating angles.", "High-glass touch finishes: 10 attempts each side, aiming for a soft finish."],
+  },
+  power_finish: {
+    tip: "Gather securely, stay balanced through the take-off and finish strongly without rushing the release.",
+    drills: ["Two-foot jump-stop finishes: 3 sets of 6 from both sides.", "Strong-hand and weak-hand power layups: 8 attempts each hand.", "Pad-free controlled contact simulation with a partner holding a pool noodle only if supervised: 2 sets of 6 each side."],
+  },
+  fadeaway: {
+    tip: "Create separation without losing your line to the basket. Keep your upper body controlled and land balanced.",
+    drills: ["Short-range fadeaway form reps: 3 sets of 5 each shoulder.", "One-dribble turnaround fadeaways from both elbows: 8 attempts per side.", "Fadeaway footwork into a balanced landing: 2 sets of 8, alternating directions."],
+  },
+  turnaround: {
+    tip: "Get your pivot and shoulder turn organised before elevating. Keep your eyes on the target through the turn.",
+    drills: ["Pivot-and-square footwork: 3 sets of 6 each direction.", "Elbow turnaround jumpers: 10 attempts turning over each shoulder.", "Catch, pivot and shoot series: 2 sets of 8 from both blocks."],
+  },
+  hook: {
+    tip: "Create space with your body position and release the hook high with a soft wrist action.",
+    drills: ["Close-range hook shots: 10 makes from each block.", "One-step jump hooks: 3 sets of 6 using both hands.", "Mikan-to-hook progression: alternate regular Mikan finishes and hooks for 20 total reps."],
+  },
+  post_fade: {
+    tip: "Use a strong post seal and controlled pivot to create room. Keep the fade consistent rather than drifting unpredictably.",
+    drills: ["Post catch, pivot and fade: 8 attempts from each block.", "Baseline post fade footwork: 3 sets of 5 each shoulder.", "One-bump simulation into a balanced fade: 2 sets of 6 each side."],
+  },
+  free_throw: {
+    tip: "Build a repeatable routine and keep your breathing, set point and follow-through consistent on every attempt.",
+    drills: ["Routine sets: 5 rounds of 4 free throws, record each round.", "Pressure free throws: make 2 in a row before moving on, up to 20 attempts.", "Fatigue-free consistency test: 10 free throws at the end of each workout and track the trend."],
+  },
+  putback: {
+    tip: "Work on timing, quick reactions and controlling the ball before the finish. Secure the rebound first, then use a soft touch.",
+    drills: ["Self-toss rebound and finish: 3 sets of 6 from both sides.", "Tip-in touch series: 10 controlled attempts with each hand.", "Rebound, land and power-finish sequence: 2 sets of 8, focusing on balance."],
   },
   three: {
-    tip: "Behind the arc, consistency comes from legs and follow-through. Keep your elbow under the ball and hold the finish.",
-    drills: [
-      "Around-the-arc: 5 spots, move on after 2 makes in a row",
-      "Form shooting from 8 ft, then step back a foot every 5 makes",
-    ],
+    tip: "Your three-point results need a repeatable base and enough leg drive. Keep the release smooth and avoid changing mechanics as you move farther out.",
+    drills: ["5-spot three-point shooting: 5 attempts from each spot, repeat for 3 rounds.", "Form-to-range progression: start close, move back only while your mechanics stay consistent, 20 shots.", "Catch-and-shoot under a light closeout: 3 sets of 6, prioritising balance and quick preparation."],
   },
   mid: {
-    tip: "Mid-range rewards a repeatable base. Pick a spot, square your shoulders and shoot the same shot every time.",
-    drills: [
-      "Elbow-to-elbow series: 10 shots each at 5 mid-range spots",
-      "Make 5 in a row from the free-throw line, then step to the wing",
-    ],
+    tip: "Build a dependable mid-range base. Get your feet organised, stop under control and use the same release from each spot.",
+    drills: ["Elbow-to-elbow series: 10 attempts from each elbow.", "One-dribble pull-ups from five mid-range spots: 3 rounds of 5.", "Short-corner and baseline jumpers: 8 attempts from each side."],
   },
 };
 
-const K = 6; // shrinkage strength
+const K = 6;
 
 function labelFor(key: string): string {
   if (key === "three") return "3-Pointers";
@@ -97,11 +140,9 @@ export function analyze(session: ShotLike[], history: ShotLike[]): Analysis {
   const p0 = total > 0 ? baseMk / total : 0;
 
   const cats: { key: string; kind: "type" | "zone"; match: (s: ShotLike) => boolean }[] = [
-    { key: "catch_and_shoot", kind: "type", match: (s) => s.shotType === "catch_and_shoot" },
-    { key: "pull_up_1", kind: "type", match: (s) => s.shotType === "pull_up_1" },
-    { key: "pull_up_2", kind: "type", match: (s) => s.shotType === "pull_up_2" },
-    { key: "floater", kind: "type", match: (s) => s.shotType === "floater" },
-    { key: "layup", kind: "type", match: (s) => s.shotType === "layup" },
+    ...SHOT_TYPES.filter((type) => type !== "unknown").map((type) => ({
+      key: type, kind: "type" as const, match: (s: ShotLike) => s.shotType === type,
+    })),
     { key: "three", kind: "zone", match: (s) => s.zone === "three" },
     { key: "mid", kind: "zone", match: (s) => s.zone === "mid" },
   ];
@@ -115,10 +156,10 @@ export function analyze(session: ShotLike[], history: ShotLike[]): Analysis {
     const shrunk = (mk + K * p0) / (all.length + K);
     const delta = (shrunk - p0) * 100;
     let severity: Insight["severity"] = "steady";
-    if (all.length >= 4 && delta <= -5) severity = "weak";
-    else if (all.length >= 4 && delta >= 5) severity = "strong";
+    if (all.length >= 5 && delta <= -5) severity = "weak";
+    else if (all.length >= 5 && delta >= 5) severity = "strong";
     const sesMk = ses.filter((s) => s.made).length;
-    const coach = COACHING[c.key];
+    const coach = COACHING[c.key as keyof typeof COACHING];
     items.push({
       key: c.key,
       kind: c.kind,
@@ -132,17 +173,15 @@ export function analyze(session: ShotLike[], history: ShotLike[]): Analysis {
       baselinePct: Math.round(p0 * 1000) / 10,
       delta: Math.round(delta * 10) / 10,
       severity,
-      tip: coach.tip,
-      drills: coach.drills,
+      tip: coach?.tip ?? "Keep practising this shot type and make sure your attempts are tagged correctly.",
+      drills: coach?.drills ?? ["Record 10 controlled attempts and track makes.", "Repeat from both sides of the court and compare results."],
     });
   }
   items.sort((a, b) => a.delta - b.delta);
 
   const weakest = items.find((i) => i.severity === "weak") ?? null;
-  const strongest =
-    [...items].reverse().find((i) => i.severity === "strong") ?? null;
-  const confidence: Analysis["confidence"] =
-    total >= 120 ? "high" : total >= 40 ? "medium" : "low";
+  const strongest = [...items].reverse().find((i) => i.severity === "strong") ?? null;
+  const confidence: Analysis["confidence"] = total >= 120 ? "high" : total >= 40 ? "medium" : "low";
 
   let headline: string;
   let subline: string;
@@ -154,21 +193,14 @@ export function analyze(session: ShotLike[], history: ShotLike[]): Analysis {
     subline = `${strongest.pct.toFixed(0)}% (${strongest.makes}/${strongest.attempts}) versus ${(p0 * 100).toFixed(0)}% overall.`;
   } else if (items.length > 0) {
     headline = "Balanced session";
-    subline =
-      "Every shot type is tracking close to your overall average. Keep logging sessions and patterns will sharpen.";
+    subline = "No clear outlier yet. Keep logging and correcting shot labels so the coach can identify reliable patterns.";
   } else {
     headline = "Keep shooting";
     subline = "I need a few classified shots to find patterns in your game.";
   }
 
   return {
-    headline,
-    subline,
-    baselinePct: Math.round(p0 * 1000) / 10,
-    totalShots: total,
-    confidence,
-    items,
-    weakest,
-    strongest,
+    headline, subline, baselinePct: Math.round(p0 * 1000) / 10,
+    totalShots: total, confidence, items, weakest, strongest,
   };
 }
