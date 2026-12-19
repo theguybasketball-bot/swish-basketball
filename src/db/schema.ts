@@ -28,7 +28,7 @@ export const sessions = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("sessions_local_date_idx").on(t.localDate)],
+  (t) => [index("sessions_local_date_idx").on(t.localDate), index("sessions_owner_id_idx").on(t.ownerId)],
 );
 
 export const shots = pgTable(
