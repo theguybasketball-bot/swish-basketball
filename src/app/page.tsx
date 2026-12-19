@@ -140,7 +140,7 @@ export default function Home() {
       <header className="safe-top flex items-start justify-between pb-5 pt-2">
         <div>
           <p className="eyebrow">{dateHeader}</p>
-          <h1 className="mt-1 text-[36px] font-bold leading-none tracking-tight">Swish</h1>
+          <h1 className="mt-1 text-[36px] font-bold leading-none tracking-tight">Arqos</h1>
         </div>
         <Link
           href="/session"
@@ -232,7 +232,7 @@ export default function Home() {
             ) : (
               <>
                 <p className="text-[15px] font-medium text-white/80">Tap + to start your first session</p>
-                <p className="text-[12.5px] text-white/45">Point your camera at the hoop. Swish does the counting.</p>
+                <p className="text-[12.5px] text-white/45">Point your camera at the hoop. Arqos does the counting.</p>
                 <button
                   onClick={loadDemo}
                   disabled={busy}
