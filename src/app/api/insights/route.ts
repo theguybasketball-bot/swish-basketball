@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, shots } from "@/db/schema";
 import { requireAccess } from "@/lib/auth/access";
@@ -81,13 +81,14 @@ export async function GET(req: Request) {
       return Response.json({ error: "Bad sessionId" }, { status: 400 });
   }
 
-  const [ownedSession] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).where(eq(sessions.ownerId, access.user.id)).limit(1);
+  const [ownedSession] = await db.select({ id: sessions.id }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.ownerId, access.user.id))).limit(1);
   if (!ownedSession) return Response.json({ error: "Not found" }, { status: 404 });
   const ownedSessions = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.ownerId, access.user.id));
   const ownedIds = ownedSessions.map((s) => s.id);
+  const historyIds = ownedIds.filter((id) => id !== sessionId);
   const [sessionRows, historyRows] = await Promise.all([
     db.select().from(shots).where(eq(shots.sessionId, sessionId)),
-    ownedIds.length ? db.select().from(shots).where(inArray(shots.sessionId, ownedIds.filter((id) => id !== sessionId))) : Promise.resolve([]),
+    historyIds.length ? db.select().from(shots).where(inArray(shots.sessionId, historyIds)) : Promise.resolve([]),
   ]);
   const sessionShots = sessionRows.map(rowToShot);
   const history = historyRows.map(rowToShot);
