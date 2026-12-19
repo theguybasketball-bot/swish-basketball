@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { arqosAccess } from "@/db/schema";
 import { requireOwner } from "@/lib/auth/access";
@@ -48,6 +48,6 @@ export async function PATCH(req: Request) {
   if (!email || typeof body.isActive !== "boolean") {
     return Response.json({ error: "Email and active status are required" }, { status: 400 });
   }
-  await db.update(arqosAccess).set({ isActive: body.isActive }).where(eq(arqosAccess.email, email)).where(eq(arqosAccess.role, "tester"));
+  await db.update(arqosAccess).set({ isActive: body.isActive }).where(and(eq(arqosAccess.email, email), eq(arqosAccess.role, "tester")));
   return Response.json({ ok: true });
 }
