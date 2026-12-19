@@ -5,6 +5,7 @@ import {
   pgTable,
   real,
   serial,
+  text,
   timestamp,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -22,6 +23,7 @@ export const sessions = pgTable(
       .notNull()
       .default("environment"),
     isDemo: boolean("is_demo").notNull().default(false),
+    ownerId: text("owner_id").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -54,3 +56,12 @@ export const shots = pgTable(
 
 export type SessionRow = typeof sessions.$inferSelect;
 export type ShotRow = typeof shots.$inferSelect;
+
+
+export const arqosAccess = pgTable("arqos_access", {
+  userId: text("user_id").primaryKey(),
+  email: text("email").notNull(),
+  role: text("role").notNull().default("tester"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
