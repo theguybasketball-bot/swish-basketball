@@ -51,6 +51,8 @@ function sumTally(list: Tally[]): Tally {
 }
 
 export default function Home() {
+  const router = useRouter();
+  const [role, setRole] = useState<"owner" | "tester" | null>(null);
   const [sessions, setSessions] = useState<SessionSummaryRow[] | null>(null);
   const [today, setToday] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
