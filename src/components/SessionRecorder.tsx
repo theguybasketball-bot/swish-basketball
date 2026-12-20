@@ -784,6 +784,7 @@ export default function SessionRecorder() {
     engineRef.current = new ShotEngine(courtRef.current, frameH, onEngineShot, {
       threePointEnabled,
       nearOnly: cameraPlacement === "under_rim",
+      underRim: cameraPlacement === "under_rim",
     });
     shotsRef.current = [];
     setShots([]);
