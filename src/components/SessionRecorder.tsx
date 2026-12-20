@@ -205,6 +205,8 @@ export default function SessionRecorder() {
   const boxRef = useRef(box);
   const shotsRef = useRef<LiveShot[]>([]);
   const cocoBallRef = useRef<{ obs: BallObs; at: number } | null>(null);
+  // Consume each model observation once; replaying stale detections creates fake samples.
+  const lastBallObservationAtRef = useRef(0);
   const lastImgRef = useRef<ImageData | null>(null);
   const trailRef = useRef<TrailPt[]>([]);
   const ballSeenRef = useRef(false);
@@ -402,11 +404,14 @@ export default function SessionRecorder() {
       const hint = live ? eng.predict(t) : null;
 
       const cb = cocoBallRef.current;
-      // Prefer the semantic sports-ball detection when fresh; the motion-based
-      // detector is the colour-agnostic high-frequency fallback between AI frames.
-      // Only semantic AI sports-ball detections may enter the shot engine.
-      // Motion blobs are not proof of a basketball and caused phantom attempts.
-      const ball = cb && now - cb.at < 180 ? cb.obs : null;
+      // COCO inference is asynchronous and often slower than the render loop.
+      // Consume each detection once instead of replaying the same position as new evidence.
+      const isNewObservation = !!cb &&
+        cb.at > lastBallObservationAtRef.current &&
+        now - cb.at <= 650;
+      const ball = isNewObservation && cb ? cb.obs : null;
+      if (isNewObservation && cb) lastBallObservationAtRef.current = cb.at;
+      // update(null) advances attempt timeouts without adding duplicate ball samples.
       if (live) eng.update(t, ball);
 
       // trail
@@ -646,6 +651,7 @@ export default function SessionRecorder() {
     const frameH = vsize.h / vsize.w;
     // Discard any ball seen during close-up setup scanning before the session.
     cocoBallRef.current = null;
+    lastBallObservationAtRef.current = 0;
     trailRef.current = [];
     t0Ref.current = performance.now();
     startedAtRef.current = new Date();
