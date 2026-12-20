@@ -615,7 +615,7 @@ export default function SessionRecorder() {
         return;
       }
       setBallScanned(true);
-      setBallScanStatus("Basketball recognised consistently. AI ball tracking is ready.");
+      setBallScanStatus("Basketball recognised consistently. Move to your shooting position and keep the hoop in view before starting.");
     } catch {
       setBallScanStatus("Scan failed. Keep the ball visible and try again.");
     }
@@ -628,6 +628,9 @@ export default function SessionRecorder() {
   const startLive = async () => {
     if (!vsize || !ballScanned || !courtDetected) return;
     const frameH = vsize.h / vsize.w;
+    // Discard any ball seen during close-up setup scanning before the session.
+    cocoBallRef.current = null;
+    trailRef.current = [];
     t0Ref.current = performance.now();
     startedAtRef.current = new Date();
     engineRef.current = new ShotEngine(courtRef.current, frameH, onEngineShot);
