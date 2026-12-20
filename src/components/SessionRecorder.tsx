@@ -187,7 +187,7 @@ export default function SessionRecorder() {
   const [elapsed, setElapsed] = useState(0);
   const [ballSeen, setBallSeen] = useState(false);
   const [ballScanned, setBallScanned] = useState(false);
-  const [ballScanStatus, setBallScanStatus] = useState("Centre the whole basketball in the camera preview, 30–45 cm from the lens, then tap Scan basketball.");
+  const [ballScanStatus, setBallScanStatus] = useState("Looking for a basketball automatically. Keep it in view; your hand may cover part of it.");
   const [flash, setFlash] = useState<{ uid: number; made: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -281,7 +281,7 @@ export default function SessionRecorder() {
         setCourtDetected(false);
         detectorRef.current = new ColorBallDetector(PROC_W, Math.round(PROC_W * frameH));
         setBallScanned(false);
-        setBallScanStatus("Centre the whole basketball in the camera preview, 30–45 cm from the lens, then tap Scan basketball.");
+        setBallScanStatus("Looking for a basketball automatically. Keep it in view; your hand may cover part of it.");
         setFacing(face);
         setPhase((p) => (p === "setup" ? "calibrate" : p));
         setLineStatus("Finding the hoop and three-point line automatically. Keep both in view.");
@@ -451,6 +451,9 @@ export default function SessionRecorder() {
       cv.height = Math.round(COCO_W * (vsize.h / vsize.w));
       const ctx = cv.getContext("2d");
       if (!ctx) return;
+      // A short rolling history allows partially occluded basketballs to be
+      // confirmed across frames instead of requiring a perfect single-frame view.
+      const setupBallHistory: { x: number; y: number; w: number; h: number; at: number }[] = [];
       while (alive) {
         const v = videoRef.current;
         if (v && v.readyState >= 2) {
@@ -460,6 +463,7 @@ export default function SessionRecorder() {
             const now = performance.now();
             const persons: PersonObs[] = [];
             let ballPred: { bbox: [number, number, number, number]; score: number } | null = null;
+            let setupBallPred: { bbox: [number, number, number, number]; score: number } | null = null;
             for (const p of preds) {
               if (p.class === "person") {
                 persons.push({
@@ -468,14 +472,52 @@ export default function SessionRecorder() {
                   w: p.bbox[2] / COCO_W,
                   h: p.bbox[3] / COCO_W,
                 });
-              } else if (p.class === "sports ball" && p.score >= 0.55 &&
-                p.bbox[2] / Math.max(1, p.bbox[3]) >= 0.62 &&
-                p.bbox[2] / Math.max(1, p.bbox[3]) <= 1.6 &&
-                (!ballPred || p.score > ballPred.score)) {
-                ballPred = { bbox: p.bbox, score: p.score };
+              } else if (p.class === "sports ball") {
+                const ratio = p.bbox[2] / Math.max(1, p.bbox[3]);
+                const size = Math.max(p.bbox[2], p.bbox[3]) / COCO_W;
+                // Setup accepts lower-confidence, partially occluded ball detections.
+                if (p.score >= 0.35 && ratio >= 0.45 && ratio <= 2.0 &&
+                  size >= 0.08 && size <= 0.78 &&
+                  (!setupBallPred || p.score > setupBallPred.score)) {
+                  setupBallPred = { bbox: p.bbox, score: p.score };
+                }
+                // Keep the stricter threshold for live shot events.
+                if (p.score >= 0.55 && ratio >= 0.62 && ratio <= 1.6 &&
+                  (!ballPred || p.score > ballPred.score)) {
+                  ballPred = { bbox: p.bbox, score: p.score };
+                }
               }
             }
             engineRef.current?.pushPersons(now - t0Ref.current, persons);
+            if (phaseRef.current === "calibrate" && !ballScanned) {
+              if (setupBallPred) {
+                const [sx, sy, sw, sh] = setupBallPred.bbox;
+                setupBallHistory.push({
+                  x: (sx + sw / 2) / COCO_W,
+                  y: (sy + sh / 2) / COCO_W,
+                  w: sw / COCO_W,
+                  h: sh / COCO_W,
+                  at: now,
+                });
+              }
+              while (setupBallHistory.length && now - setupBallHistory[0].at > 1600) {
+                setupBallHistory.shift();
+              }
+              const latest = setupBallHistory[setupBallHistory.length - 1];
+              const consistent = latest
+                ? setupBallHistory.filter((b) =>
+                    Math.hypot(b.x - latest.x, b.y - latest.y) < 0.18 &&
+                    Math.abs(b.w - latest.w) < 0.16 &&
+                    Math.abs(b.h - latest.h) < 0.16,
+                  )
+                : [];
+              if (consistent.length >= 4) {
+                setBallScanned(true);
+                setBallScanStatus("Basketball detected automatically. Partial hand coverage is okay. Move to your shooting position and keep the hoop in view.");
+              } else if (!ballScanned && setupBallHistory.length > 0) {
+                setBallScanStatus("Basketball candidate found — keep it in view for a moment. Partial hand coverage is okay.");
+              }
+            }
             if (ballPred) {
               const [x, y, w, h] = ballPred.bbox;
               cocoBallRef.current = {
@@ -566,60 +608,6 @@ export default function SessionRecorder() {
     return () => clearTimeout(timer);
   }, [phase]);
 
-  const scanBall = async () => {
-    const video = videoRef.current;
-    if (!video || video.readyState < 2) {
-      setBallScanStatus("Camera is not ready yet. Wait a moment and try again.");
-      return;
-    }
-    setBallScanStatus("Scanning… hold the basketball close to the camera and keep it fully visible.");
-    try {
-      const model = await loadCoco();
-      if (!model) {
-        setBallScanStatus("AI model couldn't load. Check your connection and try scanning again.");
-        return;
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = COCO_W;
-      canvas.height = Math.round(COCO_W * (vsize?.h ?? video.videoHeight) / (vsize?.w ?? video.videoWidth));
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        setBallScanStatus("Couldn't access the camera frame. Please try again.");
-        return;
-      }
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      let confirmed = 0;
-      let lastBox: [number, number, number, number] | null = null;
-      for (let i = 0; i < 5; i++) {
-        if (video.readyState >= 2) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const predictions = await model.detect(canvas, 10, 0.25);
-          const candidate = predictions
-            .filter((p) => p.class === "sports ball" && p.score >= 0.55)
-            .filter((p) => Math.max(p.bbox[2] / canvas.width, p.bbox[3] / canvas.width) >= 0.12)
-            .sort((x, y) => y.score - x.score)[0];
-          if (candidate) {
-            const box = candidate.bbox as [number, number, number, number];
-            if (!lastBox || Math.hypot(
-              (box[0] + box[2] / 2 - lastBox[0] - lastBox[2] / 2) / canvas.width,
-              (box[1] + box[3] / 2 - lastBox[1] - lastBox[3] / 2) / canvas.width,
-            ) < 0.12) confirmed++;
-            lastBox = box;
-          }
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      if (confirmed < 3) {
-        setBallScanned(false);
-        setBallScanStatus("Basketball not consistently recognised. Centre the whole ball 30–45 cm from the lens, hold it still, and scan again.");
-        return;
-      }
-      setBallScanned(true);
-      setBallScanStatus("Basketball recognised consistently. Move to your shooting position and keep the hoop in view before starting.");
-    } catch {
-      setBallScanStatus("Scan failed. Keep the ball visible and try again.");
-    }
-  };
 
   const flipCamera = async () => {
     await openCamera(facing === "environment" ? "user" : "environment");
@@ -924,11 +912,11 @@ export default function SessionRecorder() {
 
             <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5">
               <p className="text-[13px] font-semibold">Add your basketball</p>
-              <p className="mt-1 text-[12px] leading-snug text-white/55">Hold the ball directly in the centre of the camera preview, about 30–45 cm (one forearm) from the lens. Keep the whole ball inside the frame with a little space around it. Do not cover it with your hand. Tap Scan basketball while holding it still.</p>
+              <p className="mt-1 text-[12px] leading-snug text-white/55">No button needed. Arqos continuously searches for the basketball in the camera view. You can hold it normally — your hand may cover part of the ball.</p>
               <p className={`mt-2 text-[12px] ${ballScanned ? "text-[#30D158]" : "text-white/55"}`}>{ballScanStatus}</p>
-              <div className="mt-3 flex gap-2">
-                <button onClick={scanBall} className="press flex-1 rounded-full bg-white/15 py-2.5 text-[13px] font-semibold"> {ballScanned ? "Scan again" : "Scan basketball"} </button>
-                {ballScanned && <span className="flex items-center rounded-full bg-[#30D158]/15 px-3 text-[12px] font-semibold text-[#30D158]">Verified</span>}
+              <div className="mt-3 flex items-center gap-2">
+                <span className={`h-2.5 w-2.5 rounded-full ${ballScanned ? "bg-[#30D158]" : "animate-pulse bg-white/50"}`} />
+                <span className={`text-[12px] font-semibold ${ballScanned ? "text-[#30D158]" : "text-white/55"}`}>{ballScanned ? "Basketball verified" : "Auto-scanning"}</span>
               </div>
             </div>
             <div className="mt-4 flex items-center gap-3">
@@ -937,7 +925,7 @@ export default function SessionRecorder() {
                 disabled={!ballScanned || !courtDetected}
                 className="press flex-1 rounded-full bg-[#30D158] py-3.5 text-[16px] font-semibold text-black disabled:opacity-35"
               >
-                {!courtDetected ? "Detect hoop first" : ballScanned ? "Start tracking" : "Scan ball to continue"}
+                {!courtDetected ? "Detect hoop first" : ballScanned ? "Start tracking" : "Finding basketball…"}
               </button>
             </div>
           </div>
