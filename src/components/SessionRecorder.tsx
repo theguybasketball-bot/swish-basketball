@@ -277,8 +277,10 @@ export default function SessionRecorder() {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: face },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            // Prefer a portrait stream on phones so the live camera can fill the
+            // full-height tracking stage without leaving large letterbox bars.
+            width: { ideal: window.matchMedia("(orientation: portrait)").matches ? 720 : 1280 },
+            height: { ideal: window.matchMedia("(orientation: portrait)").matches ? 1280 : 720 },
           },
           audio: false,
         });
@@ -746,7 +748,10 @@ export default function SessionRecorder() {
   return (
     <div className="fixed inset-0 flex flex-col bg-black text-white">
       {/* Stage */}
-      <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+      <div
+        ref={wrapRef}
+        className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden ${phase === "live" || phase === "saving" ? "absolute inset-0 z-0" : ""}`}
+      >
         <div
           className="relative overflow-hidden bg-black"
           style={{ width: box.w, height: box.h, opacity: inStage ? 1 : 0 }}
@@ -1069,7 +1074,7 @@ export default function SessionRecorder() {
 
       {/* Live controls */}
       {(phase === "live" || phase === "saving") && (
-        <div className="glass-strong safe-bottom z-20 rounded-t-[30px] px-5 pt-4">
+        <div className="glass-strong safe-bottom absolute inset-x-0 bottom-0 z-20 rounded-t-[30px] bg-black/45 px-5 pt-4 backdrop-blur-xl">
           <div className="mx-auto max-w-md">
             {error && <p className="mb-3 text-center text-[13px] text-[#FF6961]">{error}</p>}
             <div className="grid grid-cols-4 gap-2.5">
