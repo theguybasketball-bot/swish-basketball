@@ -182,6 +182,7 @@ export default function SessionRecorder() {
   const [court, setCourt] = useState<Court>(() => defaultCourt(0.75));
   const [lineStatus, setLineStatus] = useState("Finding the hoop automatically…");
   const [courtDetected, setCourtDetected] = useState(false);
+  const [scanningCourt, setScanningCourt] = useState(false);
   const [aiStatus, setAiStatus] = useState<"idle" | "loading" | "ready" | "off">("idle");
   const [shots, setShots] = useState<LiveShot[]>([]);
   const [elapsed, setElapsed] = useState(0);
@@ -555,50 +556,77 @@ export default function SessionRecorder() {
 
   const autoDetect = async () => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2 || !procRef.current) return;
+    if (scanningCourt) return;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      setCourtDetected(false);
+      setLineStatus("Camera is not ready yet. Wait for the live picture, then scan again.");
+      return;
+    }
+
+    setScanningCourt(true);
     setCourtDetected(false);
-    setLineStatus("Checking the same hoop across several camera frames…");
-    const candidates: { x: number; y: number; d: number }[] = [];
-    let finalFrame: ImageData | null = null;
-    const canvas = procRef.current;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
-    for (let i = 0; i < 12; i++) {
-      if (video.readyState >= 2) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        finalFrame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const candidate = findRim(finalFrame);
-        if (candidate) candidates.push(candidate);
+    setLineStatus("Scanning camera frames for a real hoop…");
+    try {
+      // Create the scan canvas here instead of depending on the animation loop
+      // having initialized procRef first. This prevents the Scan button from
+      // silently doing nothing during camera startup.
+      const canvas = document.createElement("canvas");
+      canvas.width = PROC_W;
+      canvas.height = Math.max(1, Math.round(PROC_W * video.videoHeight / video.videoWidth));
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) {
+        setLineStatus("Court scanner could not start. Please try again.");
+        return;
       }
-      await new Promise((resolve) => setTimeout(resolve, 90));
+
+      const candidates: { x: number; y: number; d: number }[] = [];
+      let finalFrame: ImageData | null = null;
+      for (let i = 0; i < 16; i++) {
+        if (video.readyState >= 2) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          finalFrame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const candidate = findRim(finalFrame);
+          if (candidate) candidates.push(candidate);
+        }
+        setLineStatus(`Checking hoop consistency… ${i + 1}/16 frames`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      if (!finalFrame || candidates.length < 10) {
+        setLineStatus("No stable hoop found. Aim the camera so the actual rim and backboard are clearly visible, then scan again.");
+        return;
+      }
+
+      const median = (values: number[]) => {
+        const sorted = [...values].sort((x, y) => x - y);
+        return sorted[Math.floor(sorted.length / 2)];
+      };
+      const rim = {
+        x: median(candidates.map((c) => c.x)),
+        y: median(candidates.map((c) => c.y)),
+        d: median(candidates.map((c) => c.d)),
+      };
+      const stable = candidates.filter((c) =>
+        Math.hypot(c.x - rim.x, c.y - rim.y) <= Math.max(0.012, rim.d * 0.45) &&
+        Math.abs(c.d - rim.d) <= Math.max(0.008, rim.d * 0.3),
+      );
+      if (stable.length < 10) {
+        setLineStatus("The orange shape is not stable enough to confirm as a hoop. Keep the real rim and backboard in view and try again.");
+        return;
+      }
+
+      const fit = fitArc(computeRidges(finalFrame), rim);
+      updateCourt(() => ({ rim, arc: fit.arc }));
+      setCourtDetected(true);
+      setLineStatus(fit.detected
+        ? "Hoop found consistently. Court-line estimate found too; check the camera view before starting."
+        : "Hoop found consistently, but the three-point line could not be confirmed. Distance estimates may be less accurate.");
+    } catch {
+      setCourtDetected(false);
+      setLineStatus("Court scan failed while analysing the camera. Try again with the camera steady and the hoop visible.");
+    } finally {
+      setScanningCourt(false);
     }
-    if (!finalFrame || candidates.length < 8) {
-      setLineStatus("Hoop not verified. Keep the actual rim and backboard clearly visible, then scan again.");
-      return;
-    }
-    const median = (values: number[]) => {
-      const sorted = [...values].sort((x, y) => x - y);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-    const rim = {
-      x: median(candidates.map((c) => c.x)),
-      y: median(candidates.map((c) => c.y)),
-      d: median(candidates.map((c) => c.d)),
-    };
-    const stable = candidates.filter((c) =>
-      Math.hypot(c.x - rim.x, c.y - rim.y) <= Math.max(0.012, rim.d * 0.55) &&
-      Math.abs(c.d - rim.d) <= Math.max(0.008, rim.d * 0.35),
-    );
-    if (stable.length < 8) {
-      setLineStatus("Hoop detection is unstable. Keep the full rim still in view and scan again.");
-      return;
-    }
-    const fit = fitArc(computeRidges(finalFrame), rim);
-    updateCourt(() => ({ rim, arc: fit.arc }));
-    setCourtDetected(true);
-    setLineStatus(fit.detected
-      ? "Hoop verified across multiple frames. Three-point line detected automatically."
-      : "Hoop verified across multiple frames. Three-point line estimated automatically; distance classification may be less accurate.");
   };
 
   // Detect the real hoop automatically; never use the default rim to log shots.
@@ -903,10 +931,11 @@ export default function SessionRecorder() {
               </div>
               <button
                 onClick={autoDetect}
-                className="press shrink-0 rounded-full bg-white/12 px-4 py-2 text-[13px] font-semibold"
+                disabled={scanningCourt}
+                className="press shrink-0 rounded-full bg-white/12 px-4 py-2 text-[13px] font-semibold disabled:opacity-50"
                 style={{ background: "rgba(255,255,255,0.14)" }}
               >
-                Scan court
+                {scanningCourt ? "Scanning…" : "Scan court"}
               </button>
             </div>
 
