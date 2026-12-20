@@ -72,7 +72,7 @@ export class ShotEngine {
     private court: Court,
     private frameH: number,
     private onShot: (s: DetectedShot) => void,
-    private options: { threePointEnabled?: boolean; nearOnly?: boolean } = {},
+    private options: { threePointEnabled?: boolean; nearOnly?: boolean; underRim?: boolean } = {},
   ) {}
 
   setCourt(c: Court) {
@@ -132,7 +132,12 @@ export class ShotEngine {
       }
 
       // downward crossing of the rim plane
-      if (prev && prev.y < rim.y && cur.y >= rim.y) {
+      if (
+        prev &&
+        (this.options.underRim
+          ? prev.y > rim.y && cur.y <= rim.y
+          : prev.y < rim.y && cur.y >= rim.y)
+      ) {
         const gap = cur.t - prev.t;
         const prevOffset = Math.abs(prev.x - rim.x);
         const maxGap = prevOffset < 3.5 * D ? 1100 : 450;
