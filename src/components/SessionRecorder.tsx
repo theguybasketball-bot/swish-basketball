@@ -466,18 +466,24 @@ export default function SessionRecorder() {
       const eng = engineRef.current;
       const live = phaseRef.current === "live" && eng;
       const t = now - t0Ref.current;
-      const hint = live ? eng.predict(t) : null;
+      const isLive = phaseRef.current === "live" && !!eng;
+      const hint = isLive && eng ? eng.predict(t) : null;
 
+      // Do not run the motion detector during calibration: background motion,
+      // camera auto-exposure and moving shadows can look like a ball and create
+      // the unexplained bouncing green marker before a session starts.
       const cb = cocoBallRef.current;
-      // Prefer the semantic sports-ball detection when fresh; the motion-based
-      // detector is the colour-agnostic high-frequency fallback between AI frames.
-      let ball = cb && now - cb.at < 250 ? cb.obs : null;
-      if (!ball) ball = detectorRef.current!.process(img, hint, c.rim.d);
-      if (live) eng.update(t, ball);
+      let ball: BallObs | null = null;
+      if (isLive) {
+        ball = cb && now - cb.at < 250 ? cb.obs : null;
+        if (!ball) ball = detectorRef.current!.process(img, hint, c.rim.d);
+        eng?.update(t, ball);
+      }
 
-      // trail
+      // Only show a ball trail during an active tracking session.
       const trail = trailRef.current;
-      if (ball) trail.push({ x: ball.x, y: ball.y, t: now });
+      if (isLive && ball) trail.push({ x: ball.x, y: ball.y, t: now });
+      if (!isLive) trail.length = 0;
       while (trail.length && now - trail[0].t > 700) trail.shift();
       if (ballSeenRef.current !== !!ball) {
         ballSeenRef.current = !!ball;
@@ -487,9 +493,9 @@ export default function SessionRecorder() {
       const b = boxRef.current;
       drawOverlay(cv, b.w, b.h, c, {
         phase: phaseRef.current,
-        trail,
-        ball,
-        tracking: !!(live && eng.tracking),
+        trail: isLive ? trail : [],
+        ball: isLive ? ball : null,
+        tracking: !!(isLive && eng?.tracking),
         showThreePoint: threePointEnabled,
         underRim: cameraPlacement === "under_rim",
       });
@@ -542,7 +548,7 @@ export default function SessionRecorder() {
               }
             }
             engineRef.current?.pushPersons(now - t0Ref.current, persons);
-            if (ballPred) {
+            if (ballPred && phaseRef.current === "live") {
               const [x, y, w, h] = ballPred.bbox;
               cocoBallRef.current = {
                 obs: {
@@ -643,18 +649,28 @@ export default function SessionRecorder() {
         return;
       }
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const predictions = await model.detect(canvas, 10, 0.25);
-      const candidate = predictions
-        .filter((p) => p.class === "sports ball" && p.score >= 0.35)
-        .filter((p) => Math.max(p.bbox[2] / canvas.width, p.bbox[3] / canvas.width) >= 0.12)
-        .sort((a, b) => b.score - a.score)[0];
+      // Sample several frames rather than relying on one potentially blurred
+      // frame. Use a lower confidence threshold because basketballs are often
+      // missed by generic COCO models, especially when they fill much of view.
+      let candidate: (typeof predictions)[number] | undefined;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const predictions = await model.detect(canvas, 15, 0.18);
+        const found = predictions
+          .filter((p) => p.class === "sports ball" && p.score >= 0.2)
+          .filter((p) => Math.max(p.bbox[2] / canvas.width, p.bbox[3] / canvas.width) >= 0.07)
+          .sort((a, b) => b.score - a.score)[0];
+        if (found && (!candidate || found.score > candidate.score)) candidate = found;
+        if (candidate && candidate.score >= 0.45) break;
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
       if (!candidate) {
         setBallScanned(false);
-        setBallScanStatus("Basketball not recognised yet. Move it a little farther from the lens, keep the entire ball visible, and scan again.");
+        setBallScanStatus("The AI couldn't confidently identify the ball. Make sure the whole basketball is visible, then retry — or choose Continue without scan to proceed with manual confirmation.");
         return;
       }
       setBallScanned(true);
-      setBallScanStatus("Basketball recognised. Colour-independent tracking is ready.");
+      setBallScanStatus("Ball detected in the camera view. This confirms visibility; it does not guarantee perfect shot detection.");
     } catch {
       setBallScanStatus("Scan failed. Keep the ball visible and try again.");
     }
@@ -678,7 +694,7 @@ export default function SessionRecorder() {
   };
 
   const startLive = async () => {
-    if (!vsize || !ballScanned) return;
+    if (!vsize) return;
     const frameH = vsize.h / vsize.w;
     t0Ref.current = performance.now();
     startedAtRef.current = new Date();
@@ -1004,7 +1020,7 @@ export default function SessionRecorder() {
               <p className={`mt-2 text-[12px] ${ballScanned ? "text-[#30D158]" : "text-white/55"}`}>{ballScanStatus}</p>
               <div className="mt-3 flex gap-2">
                 <button onClick={scanBall} className="press flex-1 rounded-full bg-white/15 py-2.5 text-[13px] font-semibold"> {ballScanned ? "Scan again" : "Scan basketball"} </button>
-                {ballScanned && <span className="flex items-center rounded-full bg-[#30D158]/15 px-3 text-[12px] font-semibold text-[#30D158]">Verified</span>}
+                {ballScanned && <span className="flex items-center rounded-full bg-[#30D158]/15 px-3 text-[12px] font-semibold text-[#30D158]">Detected</span>}
               </div>
             </div>
             {lineChoiceRequired && (
@@ -1081,10 +1097,9 @@ export default function SessionRecorder() {
               </button>
               <button
                 onClick={startLive}
-                disabled={!ballScanned}
-                className="press flex-1 rounded-full bg-[#30D158] py-3.5 text-[16px] font-semibold text-black disabled:opacity-35"
+                className="press flex-1 rounded-full bg-[#30D158] py-3.5 text-[16px] font-semibold text-black"
               >
-                {ballScanned ? "Start tracking" : "Scan ball to continue"}
+                Start tracking
               </button>
             </div>
           </div>
