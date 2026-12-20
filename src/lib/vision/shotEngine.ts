@@ -106,7 +106,12 @@ export class ShotEngine {
     let cur: Sample | null = null;
     if (ball) {
       cur = { t, x: ball.x, y: ball.y, r: ball.r };
-      this.track.push(cur);
+      const last = this.track[this.track.length - 1];
+      // COCO-SSD observations are reused for a short interval between model
+      // runs. Do not treat the same stale box as multiple independent frames.
+      if (!last || Math.hypot(cur.x - last.x, cur.y - last.y) > 0.0015) {
+        this.track.push(cur);
+      }
       while (this.track.length && t - this.track[0].t > 7000) this.track.shift();
     }
 
@@ -120,10 +125,9 @@ export class ShotEngine {
       const prev = n >= 2 ? this.track[n - 2] : null;
       const dist = Math.hypot(cur.x - rim.x, cur.y - rim.y);
       if (dist < ZONE_OUT * D) at.lastInZoneT = t;
-      if (
-        cur.y <= rim.y + 1.2 * D ||
-        (prev && prev.y <= rim.y + 1.2 * D && cur.t - prev.t < 1200)
-      ) {
+      // A ball merely passing through the same image height far from the
+      // hoop is not evidence of a rim attempt.
+      if (dist <= 2.2 * D && cur.y <= rim.y + 1.2 * D) {
         at.reached = true;
       }
 
@@ -161,22 +165,22 @@ export class ShotEngine {
     if (dist > ZONE_IN * D) return;
     if (cur.y > rim.y + 2.4 * D) return;
 
-    const look = this.track.filter((s) => cur.t - s.t <= 2200);
+    const look = this.track.filter((s) => cur.t - s.t <= 1500);
+    if (look.length < 3) return;
+    const first = look[0];
+    const last = look[look.length - 1];
     const farBefore = look.some(
-      (s) => Math.hypot(s.x - rim.x, s.y - rim.y) > 5 * D,
+      (s) => Math.hypot(s.x - rim.x, s.y - rim.y) > 4.5 * D,
     );
+    const approach = Math.hypot(first.x - rim.x, first.y - rim.y) -
+      Math.hypot(last.x - rim.x, last.y - rim.y);
+    const highest = Math.min(...look.map((s) => s.y));
+    const lowest = Math.max(...look.map((s) => s.y));
+    const rose = lowest - highest >= 0.65 * D;
 
-    let rose = false;
-    let maxY = -Infinity;
-    for (const s of look) {
-      if (cur.t - s.t > 1200) continue;
-      if (s.y > maxY) maxY = s.y;
-      if (maxY - s.y >= 1.2 * D) {
-        rose = true;
-        break;
-      }
-    }
-    if (!farBefore && !rose) return;
+    // Require a coherent, multi-observation flight toward and upward through
+    // the hoop area. A single moving blob near the rim must not create a shot.
+    if (!farBefore || approach < 0.45 * D || !rose) return;
 
     this.attempt = { startT: cur.t, lastInZoneT: cur.t, reached: false };
   }
@@ -185,7 +189,8 @@ export class ShotEngine {
     const at = this.attempt;
     this.attempt = null;
     if (!at) return;
-    if (!made && !at.reached) {
+    const attemptSamples = this.track.filter((s) => s.t >= at.startT - 1200 && s.t <= t);
+    if (attemptSamples.length < 3 || (!made && !at.reached)) {
       this.cooldownUntil = t + 400;
       return;
     }
