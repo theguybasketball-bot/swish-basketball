@@ -759,7 +759,7 @@ export default function SessionRecorder() {
       <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
         <div
           className="relative overflow-hidden bg-black"
-          style={{ width: box.w, height: box.h, opacity: inStage ? 1 : 0 }}
+          style={{ width: box.w, height: box.h, opacity: inStage ? 1 : 0, transform: "scaleX(-1)" }}
         >
           <video ref={videoRef} playsInline muted autoPlay className="absolute inset-0 h-full w-full" />
           <canvas
