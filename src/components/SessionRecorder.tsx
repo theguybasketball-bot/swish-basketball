@@ -274,21 +274,32 @@ export default function SessionRecorder() {
       }
       stopStream();
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: face },
-            // Prefer a portrait stream on phones so the live camera can fill the
-            // full-height tracking stage without leaving large letterbox bars.
-            width: { ideal: window.matchMedia("(orientation: portrait)").matches ? 720 : 1280 },
-            height: { ideal: window.matchMedia("(orientation: portrait)").matches ? 1280 : 720 },
-          },
-          audio: false,
-        });
+        // Let the device choose a supported camera mode. Hard-coded portrait
+        // resolution ideals can fail on some Android camera/browser combinations.
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: face } },
+            audio: false,
+          });
+        } catch (firstError) {
+          // Retry with the browser's default camera constraints before reporting
+          // a failure; this also handles devices with unusual facingMode support.
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          } catch {
+            throw firstError;
+          }
+        }
         streamRef.current = stream;
         const v = videoRef.current;
-        if (!v) return;
+        if (!v) {
+          stopStream();
+          throw new Error("Video preview element is unavailable.");
+        }
         v.srcObject = stream;
         v.muted = true;
+        v.playsInline = true;
         await v.play();
         const w = v.videoWidth || 1280;
         const h = v.videoHeight || 720;
@@ -306,14 +317,22 @@ export default function SessionRecorder() {
         setPhase((p) => (p === "setup" ? "calibrate" : p));
         setLineStatus("Tap Auto-detect, or tap the rim on screen to place it.");
       } catch (e) {
-        const name = e instanceof Error ? e.name : "";
-        setError(
-          name === "NotAllowedError"
-            ? "Camera permission was denied. Allow camera access in your browser settings and try again."
-            : name === "NotFoundError"
+        stopStream();
+        const err = e instanceof Error ? e : new Error(String(e));
+        const name = err.name;
+        const message =
+          name === "NotAllowedError" || name === "SecurityError"
+            ? "Camera permission is blocked. Allow camera access for this browser and check that Arqos is opened over HTTPS."
+            : name === "NotFoundError" || name === "DevicesNotFoundError"
               ? "No camera was found on this device."
-              : "Couldn't start the camera. Make sure no other app is using it.",
-        );
+              : name === "NotReadableError" || name === "TrackStartError"
+                ? "The browser can see the camera but cannot start it. Close the camera app, restart the browser, and try again."
+                : name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError"
+                  ? "The selected camera does not support the requested mode. Try switching cameras."
+                  : name === "AbortError"
+                    ? "The camera startup was interrupted. Please try again."
+                    : `Camera failed (${name || "unknown error"}): ${err.message || "No additional details"}`;
+        setError(message);
       } finally {
         setBusy(false);
       }
