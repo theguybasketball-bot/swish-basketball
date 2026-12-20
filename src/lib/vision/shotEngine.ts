@@ -161,6 +161,8 @@ export class ShotEngine {
     if (cur.y > rim.y + 2.4 * D) return;
 
     const look = this.track.filter((s) => cur.t - s.t <= 2200);
+    // Require a sustained semantic-ball track, not a single detector flicker.
+    if (look.length < 5) return;
     const farBefore = look.some(
       (s) => Math.hypot(s.x - rim.x, s.y - rim.y) > 5 * D,
     );
@@ -175,7 +177,7 @@ export class ShotEngine {
         break;
       }
     }
-    if (!farBefore && !rose) return;
+    // A real attempt must show an observed upward flight toward the hoop.\n    // Merely appearing near the rim or moving across it is not a shot.\n    if (!rose || (!farBefore && look.length < 7)) return;
 
     this.attempt = { startT: cur.t, lastInZoneT: cur.t, reached: false };
   }
