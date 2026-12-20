@@ -56,6 +56,40 @@ interface WakeLockLike {
   release(): Promise<void>;
 }
 
+function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 8000): Promise<void> {
+  if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const cleanup = () => {
+      clearTimeout(timer);
+      video.removeEventListener("loadedmetadata", check);
+      video.removeEventListener("loadeddata", check);
+      video.removeEventListener("canplay", check);
+      video.removeEventListener("error", fail);
+    };
+    const check = () => {
+      if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        cleanup();
+        resolve();
+      }
+    };
+    const fail = () => {
+      cleanup();
+      reject(new Error("The camera stream did not become ready in time."));
+    };
+
+    video.addEventListener("loadedmetadata", check);
+    video.addEventListener("loadeddata", check);
+    video.addEventListener("canplay", check);
+    video.addEventListener("error", fail);
+    timer = setTimeout(fail, timeoutMs);
+    check();
+  });
+}
+
 function drawOverlay(
   cv: HTMLCanvasElement,
   bw: number,
@@ -211,6 +245,7 @@ export default function SessionRecorder() {
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestRef = useRef(0);
   const procRef = useRef<HTMLCanvasElement | null>(null);
   const cocoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const detectorRef = useRef<ColorBallDetector | null>(null);
@@ -246,8 +281,17 @@ export default function SessionRecorder() {
   /* ---------------- camera ---------------- */
 
   const stopStream = useCallback(() => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
+    // Invalidate any getUserMedia request that is still pending.
+    cameraRequestRef.current += 1;
+    const stream = streamRef.current;
     streamRef.current = null;
+    stream?.getTracks().forEach((track) => track.stop());
+
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+    }
   }, []);
 
   const releaseWake = useCallback(() => {
@@ -272,37 +316,66 @@ export default function SessionRecorder() {
         setBusy(false);
         return;
       }
+
+      // Stop the previous camera and give this request its own identity. This
+      // prevents a slow camera permission prompt from replacing a newer stream.
       stopStream();
+      const requestId = ++cameraRequestRef.current;
+      let pendingStream: MediaStream | null = null;
+      let video: HTMLVideoElement | null = null;
+
       try {
-        // Let the device choose a supported camera mode. Hard-coded portrait
-        // resolution ideals can fail on some Android camera/browser combinations.
         let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: { ideal: face } },
             audio: false,
           });
-        } catch (firstError) {
-          // Retry with the browser's default camera constraints before reporting
-          // a failure; this also handles devices with unusual facingMode support.
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          } catch {
-            throw firstError;
-          }
+        } catch {
+          // Some Android browsers reject facingMode constraints even when a
+          // camera is available. Retry with the browser's default camera.
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
+
+        pendingStream = stream;
+        if (requestId !== cameraRequestRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
         streamRef.current = stream;
-        const v = videoRef.current;
-        if (!v) {
-          stopStream();
-          throw new Error("Video preview element is unavailable.");
+        video = videoRef.current;
+        if (!video) throw new Error("Video preview element is unavailable.");
+
+        video.pause();
+        video.srcObject = stream;
+        video.muted = true;
+        video.playsInline = true;
+        video.autoplay = true;
+
+        // Wait for real camera dimensions before starting analysis. Calling
+        // play() before metadata is ready can leave some mobile browsers black.
+        await waitForVideoReady(video);
+        if (requestId !== cameraRequestRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          if (streamRef.current === stream) streamRef.current = null;
+          return;
         }
-        v.srcObject = stream;
-        v.muted = true;
-        v.playsInline = true;
-        await v.play();
-        const w = v.videoWidth || 1280;
-        const h = v.videoHeight || 720;
+        if (!stream.getVideoTracks().some((track) => track.readyState === "live")) {
+          throw new Error("The camera track ended before the preview became ready.");
+        }
+
+        await video.play();
+        if (requestId !== cameraRequestRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          if (streamRef.current === stream) streamRef.current = null;
+          return;
+        }
+
+        const w = video.videoWidth;
+        const h = video.videoHeight;
+        if (!w || !h) throw new Error("The camera started without reporting a usable video size.");
+
         setVsize({ w, h });
         const frameH = h / w;
         const fresh = defaultCourt(frameH);
@@ -317,7 +390,17 @@ export default function SessionRecorder() {
         setPhase((p) => (p === "setup" ? "calibrate" : p));
         setLineStatus("Tap Auto-detect, or tap the rim on screen to place it.");
       } catch (e) {
-        stopStream();
+        if (requestId !== cameraRequestRef.current) {
+          pendingStream?.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        pendingStream?.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === pendingStream) streamRef.current = null;
+        if (video && video.srcObject === pendingStream) {
+          video.pause();
+          video.srcObject = null;
+        }
+
         const err = e instanceof Error ? e : new Error(String(e));
         const name = err.name;
         const message =
@@ -326,7 +409,7 @@ export default function SessionRecorder() {
             : name === "NotFoundError" || name === "DevicesNotFoundError"
               ? "No camera was found on this device."
               : name === "NotReadableError" || name === "TrackStartError"
-                ? "The browser can see the camera but cannot start it. Close the camera app, restart the browser, and try again."
+                ? "The browser found a camera but couldn't start it. Close other camera tabs or apps, then retry."
                 : name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError"
                   ? "The selected camera does not support the requested mode. Try switching cameras."
                   : name === "AbortError"
@@ -334,7 +417,7 @@ export default function SessionRecorder() {
                     : `Camera failed (${name || "unknown error"}): ${err.message || "No additional details"}`;
         setError(message);
       } finally {
-        setBusy(false);
+        if (requestId === cameraRequestRef.current) setBusy(false);
       }
     },
     [stopStream],
