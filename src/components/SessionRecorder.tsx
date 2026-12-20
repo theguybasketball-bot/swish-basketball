@@ -403,8 +403,9 @@ export default function SessionRecorder() {
       const cb = cocoBallRef.current;
       // Prefer the semantic sports-ball detection when fresh; the motion-based
       // detector is the colour-agnostic high-frequency fallback between AI frames.
-      let ball = cb && now - cb.at < 250 ? cb.obs : null;
-      if (!ball) ball = detectorRef.current!.process(img, hint, c.rim.d);
+      // Only semantic AI sports-ball detections may enter the shot engine.
+      // Motion blobs are not proof of a basketball and caused phantom attempts.
+      const ball = cb && now - cb.at < 180 ? cb.obs : null;
       if (live) eng.update(t, ball);
 
       // trail
@@ -467,7 +468,10 @@ export default function SessionRecorder() {
                   w: p.bbox[2] / COCO_W,
                   h: p.bbox[3] / COCO_W,
                 });
-              } else if (p.class === "sports ball" && (!ballPred || p.score > ballPred.score)) {
+              } else if (p.class === "sports ball" && p.score >= 0.55 &&
+                p.bbox[2] / Math.max(1, p.bbox[3]) >= 0.62 &&
+                p.bbox[2] / Math.max(1, p.bbox[3]) <= 1.6 &&
+                (!ballPred || p.score > ballPred.score)) {
                 ballPred = { bbox: p.bbox, score: p.score };
               }
             }
@@ -507,23 +511,52 @@ export default function SessionRecorder() {
 
   /* ---------------- calibration ---------------- */
 
-  const autoDetect = () => {
-    const img = lastImgRef.current;
-    if (!img) return;
-    setLineStatus("Scanning the court…");
-    setTimeout(() => {
-      const rim = findRim(img);
-      if (!rim) {
-        setCourtDetected(false);
-        setLineStatus("Could not confidently detect the hoop. Keep the full rim and backboard visible, then tap Scan court again.");
-        return;
+  const autoDetect = async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || !procRef.current) return;
+    setCourtDetected(false);
+    setLineStatus("Checking the same hoop across several camera frames…");
+    const candidates: { x: number; y: number; d: number }[] = [];
+    let finalFrame: ImageData | null = null;
+    const canvas = procRef.current;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    for (let i = 0; i < 12; i++) {
+      if (video.readyState >= 2) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        finalFrame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const candidate = findRim(finalFrame);
+        if (candidate) candidates.push(candidate);
       }
-      const fit = fitArc(computeRidges(img), rim);
-      updateCourt(() => ({ rim, arc: fit.arc }));
-      setCourtDetected(true);
-      if (fit.detected) setLineStatus("Hoop and three-point line detected automatically.");
-      else setLineStatus("Hoop detected. The three-point line is estimated automatically; keep court markings visible for better distance classification.");
-    }, 40);
+      await new Promise((resolve) => setTimeout(resolve, 90));
+    }
+    if (!finalFrame || candidates.length < 8) {
+      setLineStatus("Hoop not verified. Keep the actual rim and backboard clearly visible, then scan again.");
+      return;
+    }
+    const median = (values: number[]) => {
+      const sorted = [...values].sort((x, y) => x - y);
+      return sorted[Math.floor(sorted.length / 2)];
+    };
+    const rim = {
+      x: median(candidates.map((c) => c.x)),
+      y: median(candidates.map((c) => c.y)),
+      d: median(candidates.map((c) => c.d)),
+    };
+    const stable = candidates.filter((c) =>
+      Math.hypot(c.x - rim.x, c.y - rim.y) <= Math.max(0.012, rim.d * 0.55) &&
+      Math.abs(c.d - rim.d) <= Math.max(0.008, rim.d * 0.35),
+    );
+    if (stable.length < 8) {
+      setLineStatus("Hoop detection is unstable. Keep the full rim still in view and scan again.");
+      return;
+    }
+    const fit = fitArc(computeRidges(finalFrame), rim);
+    updateCourt(() => ({ rim, arc: fit.arc }));
+    setCourtDetected(true);
+    setLineStatus(fit.detected
+      ? "Hoop verified across multiple frames. Three-point line detected automatically."
+      : "Hoop verified across multiple frames. Three-point line estimated automatically; distance classification may be less accurate.");
   };
 
   // Detect the real hoop automatically; never use the default rim to log shots.
@@ -555,18 +588,34 @@ export default function SessionRecorder() {
         return;
       }
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const predictions = await model.detect(canvas, 10, 0.25);
-      const candidate = predictions
-        .filter((p) => p.class === "sports ball" && p.score >= 0.35)
-        .filter((p) => Math.max(p.bbox[2] / canvas.width, p.bbox[3] / canvas.width) >= 0.12)
-        .sort((a, b) => b.score - a.score)[0];
-      if (!candidate) {
+      let confirmed = 0;
+      let lastBox: [number, number, number, number] | null = null;
+      for (let i = 0; i < 5; i++) {
+        if (video.readyState >= 2) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const predictions = await model.detect(canvas, 10, 0.25);
+          const candidate = predictions
+            .filter((p) => p.class === "sports ball" && p.score >= 0.55)
+            .filter((p) => Math.max(p.bbox[2] / canvas.width, p.bbox[3] / canvas.width) >= 0.12)
+            .sort((x, y) => y.score - x.score)[0];
+          if (candidate) {
+            const box = candidate.bbox as [number, number, number, number];
+            if (!lastBox || Math.hypot(
+              (box[0] + box[2] / 2 - lastBox[0] - lastBox[2] / 2) / canvas.width,
+              (box[1] + box[3] / 2 - lastBox[1] - lastBox[3] / 2) / canvas.width,
+            ) < 0.12) confirmed++;
+            lastBox = box;
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (confirmed < 3) {
         setBallScanned(false);
-        setBallScanStatus("Basketball not recognised yet. Move it a little farther from the lens, keep the entire ball visible, and scan again.");
+        setBallScanStatus("Basketball not consistently recognised. Centre the whole ball 30–45 cm from the lens, hold it still, and scan again.");
         return;
       }
       setBallScanned(true);
-      setBallScanStatus("Basketball recognised. Colour-independent tracking is ready.");
+      setBallScanStatus("Basketball recognised consistently. AI ball tracking is ready.");
     } catch {
       setBallScanStatus("Scan failed. Keep the ball visible and try again.");
     }
