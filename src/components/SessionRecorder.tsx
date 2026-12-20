@@ -1051,6 +1051,14 @@ export default function SessionRecorder() {
             )}
             <div className="mt-4 grid grid-cols-1 gap-3.5">
               <Slider
+                label="Rim height"
+                min={0}
+                max={vsize ? vsize.h / vsize.w : 1}
+                step={0.005}
+                value={court.rim.y}
+                onChange={(v) => updateCourt((c) => ({ ...c, rim: { ...c.rim, y: v } }))}
+              />
+              <Slider
                 label="Rim size"
                 min={0.015}
                 max={0.14}
