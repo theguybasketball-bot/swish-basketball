@@ -73,6 +73,7 @@ function drawOverlay(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, bw, bh);
   const S = bw;
+  if (opts.phase === "live") {
   const g = arcGeometry(court);
 
   // faint full ellipse (the 3pt circle on the floor)
@@ -137,24 +138,12 @@ function drawOverlay(
   ctx.ellipse(rx, ry, Math.max(3, rw), Math.max(2, rw * 0.38), 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
-  if (opts.phase === "calibrate") {
-    ctx.strokeStyle = "rgba(255,255,255,0.85)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(rx - rw - 10, ry);
-    ctx.lineTo(rx - rw - 3, ry);
-    ctx.moveTo(rx + rw + 3, ry);
-    ctx.lineTo(rx + rw + 10, ry);
-    ctx.moveTo(rx, ry - rw * 0.4 - 10);
-    ctx.lineTo(rx, ry - rw * 0.4 - 3);
-    ctx.stroke();
-    ctx.fillStyle = "#FF9F0A";
-    ctx.textAlign = "center";
-    ctx.fillText("RIM", rx, ry - rw * 0.4 - 15);
+
   }
 
-  // ball + trail
+  // Do not show moving false-positive markers during setup/calibration.
   const { trail, ball } = opts;
+  if (opts.phase !== "live") return;
   if (trail.length > 1) {
     ctx.save();
     ctx.lineCap = "round";
@@ -191,13 +180,14 @@ export default function SessionRecorder() {
   const [vsize, setVsize] = useState<{ w: number; h: number } | null>(null);
   const [box, setBox] = useState({ w: 320, h: 240 });
   const [court, setCourt] = useState<Court>(() => defaultCourt(0.75));
-  const [lineStatus, setLineStatus] = useState("");
+  const [lineStatus, setLineStatus] = useState("Finding the hoop automatically…");
+  const [courtDetected, setCourtDetected] = useState(false);
   const [aiStatus, setAiStatus] = useState<"idle" | "loading" | "ready" | "off">("idle");
   const [shots, setShots] = useState<LiveShot[]>([]);
   const [elapsed, setElapsed] = useState(0);
   const [ballSeen, setBallSeen] = useState(false);
   const [ballScanned, setBallScanned] = useState(false);
-  const [ballScanStatus, setBallScanStatus] = useState("Bring your basketball close to the camera. Keep the whole ball visible, then tap Scan basketball.");
+  const [ballScanStatus, setBallScanStatus] = useState("Centre the whole basketball in the camera preview, 30–45 cm from the lens, then tap Scan basketball.");
   const [flash, setFlash] = useState<{ uid: number; made: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -220,7 +210,6 @@ export default function SessionRecorder() {
   const t0Ref = useRef(0);
   const startedAtRef = useRef<Date>(new Date());
   const uidRef = useRef(0);
-  const rimManualRef = useRef(false);
   const wakeRef = useRef<WakeLockLike | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -287,16 +276,15 @@ export default function SessionRecorder() {
         setVsize({ w, h });
         const frameH = h / w;
         const fresh = defaultCourt(frameH);
-        if (!rimManualRef.current) {
-          courtRef.current = fresh;
-          setCourt(fresh);
-        }
+        courtRef.current = fresh;
+        setCourt(fresh);
+        setCourtDetected(false);
         detectorRef.current = new ColorBallDetector(PROC_W, Math.round(PROC_W * frameH));
         setBallScanned(false);
-        setBallScanStatus("Bring your basketball close to the camera. Keep the whole ball visible, then tap Scan basketball.");
+        setBallScanStatus("Centre the whole basketball in the camera preview, 30–45 cm from the lens, then tap Scan basketball.");
         setFacing(face);
         setPhase((p) => (p === "setup" ? "calibrate" : p));
-        setLineStatus("Tap Auto-detect, or tap the rim on screen to place it.");
+        setLineStatus("Finding the hoop and three-point line automatically. Keep both in view.");
       } catch (e) {
         const name = e instanceof Error ? e.name : "";
         setError(
@@ -371,35 +359,6 @@ export default function SessionRecorder() {
     },
     [pushShot],
   );
-
-  const addManual = (made: boolean) =>
-    pushShot({
-      made,
-      zone: "unknown",
-      shotType: "unknown",
-      distanceFt: null,
-      dribbles: 0,
-      releaseX: null,
-      releaseY: null,
-      takenAtMs: Math.round(performance.now() - t0Ref.current),
-      confidence: 1,
-      source: "manual",
-    });
-
-  const undoLast = () => {
-    shotsRef.current = shotsRef.current.slice(0, -1);
-    setShots(shotsRef.current);
-    setFlash(null);
-  };
-
-  const flipLast = () => {
-    const list = shotsRef.current;
-    if (list.length === 0) return;
-    const last = { ...list[list.length - 1], made: !list[list.length - 1].made };
-    shotsRef.current = [...list.slice(0, -1), last];
-    setShots(shotsRef.current);
-    flashShot(last);
-  };
 
   /* ---------------- vision loops ---------------- */
 
@@ -553,28 +512,21 @@ export default function SessionRecorder() {
     if (!img) return;
     setLineStatus("Scanning the court…");
     setTimeout(() => {
-      let rim = courtRef.current.rim;
-      let rimFound = rimManualRef.current;
-      if (!rimManualRef.current) {
-        const found = findRim(img);
-        if (found) {
-          rim = found;
-          rimFound = true;
-        }
+      const rim = findRim(img);
+      if (!rim) {
+        setCourtDetected(false);
+        setLineStatus("Could not confidently detect the hoop. Keep the full rim and backboard visible, then tap Scan court again.");
+        return;
       }
       const fit = fitArc(computeRidges(img), rim);
       updateCourt(() => ({ rim, arc: fit.arc }));
-      if (rimFound && fit.detected) setLineStatus("Hoop and 3-point line found. Fine-tune with the sliders if needed.");
-      else if (rimFound)
-        setLineStatus("Hoop set. The 3-point line is estimated, so line it up with the painted line using the sliders.");
-      else if (fit.detected)
-        setLineStatus("Found a line, but tap the rim to make sure the hoop is in the right place.");
-      else setLineStatus("Couldn't spot the hoop automatically. Tap the rim on screen, then run Auto-detect again.");
+      setCourtDetected(true);
+      if (fit.detected) setLineStatus("Hoop and three-point line detected automatically.");
+      else setLineStatus("Hoop detected. The three-point line is estimated automatically; keep court markings visible for better distance classification.");
     }, 40);
   };
 
-  // Automatically attempt hoop and painted 3-point-line calibration as soon
-  // as the camera enters calibration; the user can still fine-tune manually.
+  // Detect the real hoop automatically; never use the default rim to log shots.
   useEffect(() => {
     if (phase !== "calibrate") return;
     const timer = setTimeout(() => autoDetect(), 900);
@@ -620,25 +572,12 @@ export default function SessionRecorder() {
     }
   };
 
-  const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== "calibrate") return;
-    if (e.type === "pointermove" && e.buttons === 0) return;
-    if (e.type === "pointerdown") e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    const frameH = rect.height / rect.width;
-    const x = clamp((e.clientX - rect.left) / rect.width, 0, 1);
-    const y = clamp((e.clientY - rect.top) / rect.width, 0, frameH);
-    rimManualRef.current = true;
-    updateCourt((c) => ({ ...c, rim: { ...c.rim, x, y } }));
-  };
-
   const flipCamera = async () => {
-    rimManualRef.current = false;
     await openCamera(facing === "environment" ? "user" : "environment");
   };
 
   const startLive = async () => {
-    if (!vsize || !ballScanned) return;
+    if (!vsize || !ballScanned || !courtDetected) return;
     const frameH = vsize.h / vsize.w;
     t0Ref.current = performance.now();
     startedAtRef.current = new Date();
@@ -733,9 +672,7 @@ export default function SessionRecorder() {
           <canvas
             ref={overlayRef}
             className="absolute inset-0 h-full w-full"
-            style={{ touchAction: "none" }}
-            onPointerDown={onPointer}
-            onPointerMove={onPointer}
+            style={{ pointerEvents: "none" }}
           />
         </div>
 
@@ -864,7 +801,7 @@ export default function SessionRecorder() {
                 {[
                   "Prop your phone up so the rim, and ideally the 3-point line, is in frame. Behind or beside the basket works best.",
                   "Pick a camera and allow access. We'll find the hoop and the 3-point line for you.",
-                  "Start tracking and shoot. Fix any mistake with the Flip and Undo buttons.",
+                  "Start tracking and shoot. Arqos will automatically record detected attempts.",
                 ].map((t, i) => (
                   <li key={i} className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-[12px] font-semibold">
@@ -921,7 +858,7 @@ export default function SessionRecorder() {
           <div className="mx-auto max-w-md">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[17px] font-semibold tracking-tight">Find the hoop & 3-point line</p>
+                <p className="text-[17px] font-semibold tracking-tight">Automatic court detection</p>
                 <p className="mt-1 text-[12.5px] leading-snug text-white/55">{lineStatus}</p>
               </div>
               <button
@@ -929,64 +866,26 @@ export default function SessionRecorder() {
                 className="press shrink-0 rounded-full bg-white/12 px-4 py-2 text-[13px] font-semibold"
                 style={{ background: "rgba(255,255,255,0.14)" }}
               >
-                Auto-detect
+                Scan court
               </button>
             </div>
 
             <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.05] p-3.5">
-              <p className="text-[13px] font-semibold">Scan your basketball</p>
-              <p className="mt-1 text-[12px] leading-snug text-white/55">Bring the ball close to the camera, about an arm’s length away. Keep the entire ball in view so Arqos can identify its shape and basketball class, regardless of colour.</p>
+              <p className="text-[13px] font-semibold">Add your basketball</p>
+              <p className="mt-1 text-[12px] leading-snug text-white/55">Hold the ball directly in the centre of the camera preview, about 30–45 cm (one forearm) from the lens. Keep the whole ball inside the frame with a little space around it. Do not cover it with your hand. Tap Scan basketball while holding it still.</p>
               <p className={`mt-2 text-[12px] ${ballScanned ? "text-[#30D158]" : "text-white/55"}`}>{ballScanStatus}</p>
               <div className="mt-3 flex gap-2">
                 <button onClick={scanBall} className="press flex-1 rounded-full bg-white/15 py-2.5 text-[13px] font-semibold"> {ballScanned ? "Scan again" : "Scan basketball"} </button>
                 {ballScanned && <span className="flex items-center rounded-full bg-[#30D158]/15 px-3 text-[12px] font-semibold text-[#30D158]">Verified</span>}
               </div>
             </div>
-            <div className="mt-4 grid grid-cols-1 gap-3.5">
-              <Slider
-                label="Rim size"
-                min={0.015}
-                max={0.14}
-                step={0.001}
-                value={court.rim.d}
-                onChange={(v) => updateCourt((c) => ({ ...c, rim: { ...c.rim, d: v } }))}
-              />
-              <Slider
-                label="Line width"
-                min={0.15}
-                max={3}
-                step={0.01}
-                value={court.arc.a}
-                onChange={(v) => updateCourt((c) => ({ ...c, arc: { ...c.arc, a: v } }))}
-              />
-              <Slider
-                label="Line depth"
-                min={0.06}
-                max={0.92}
-                step={0.01}
-                value={court.arc.e}
-                onChange={(v) => updateCourt((c) => ({ ...c, arc: { ...c.arc, e: v } }))}
-              />
-            </div>
-
             <div className="mt-4 flex items-center gap-3">
               <button
-                onClick={() =>
-                  updateCourt((c) => ({
-                    ...c,
-                    arc: { ...c.arc, side: c.arc.side === "lower" ? "upper" : "lower" },
-                  }))
-                }
-                className="press rounded-full bg-white/10 px-4 py-3 text-[13px] font-semibold"
-              >
-                Flip arc
-              </button>
-              <button
                 onClick={startLive}
-                disabled={!ballScanned}
+                disabled={!ballScanned || !courtDetected}
                 className="press flex-1 rounded-full bg-[#30D158] py-3.5 text-[16px] font-semibold text-black disabled:opacity-35"
               >
-                {ballScanned ? "Start tracking" : "Scan ball to continue"}
+                {!courtDetected ? "Detect hoop first" : ballScanned ? "Start tracking" : "Scan ball to continue"}
               </button>
             </div>
           </div>
@@ -998,12 +897,6 @@ export default function SessionRecorder() {
         <div className="glass-strong safe-bottom z-20 rounded-t-[30px] px-5 pt-4">
           <div className="mx-auto max-w-md">
             {error && <p className="mb-3 text-center text-[13px] text-[#FF6961]">{error}</p>}
-            <div className="grid grid-cols-4 gap-2.5">
-              <CtrlBtn label="Undo" onClick={undoLast} disabled={shots.length === 0} />
-              <CtrlBtn label="Flip last" onClick={flipLast} disabled={shots.length === 0} />
-              <CtrlBtn label="+ Make" tone="good" onClick={() => addManual(true)} />
-              <CtrlBtn label="+ Miss" tone="bad" onClick={() => addManual(false)} />
-            </div>
             <button
               onClick={endSession}
               disabled={phase === "saving"}
@@ -1046,29 +939,5 @@ function Slider({
         className="flex-1"
       />
     </label>
-  );
-}
-
-function CtrlBtn({
-  label,
-  onClick,
-  disabled,
-  tone,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  tone?: "good" | "bad";
-}) {
-  const color = tone === "good" ? "#30D158" : tone === "bad" ? "#FF453A" : "#ffffff";
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className="press rounded-2xl py-3 text-[13px] font-semibold disabled:opacity-30"
-      style={{ background: tone ? `${color}22` : "rgba(255,255,255,0.1)", color }}
-    >
-      {label}
-    </button>
   );
 }
