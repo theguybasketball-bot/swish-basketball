@@ -652,7 +652,7 @@ export default function SessionRecorder() {
       // Sample several frames rather than relying on one potentially blurred
       // frame. Use a lower confidence threshold because basketballs are often
       // missed by generic COCO models, especially when they fill much of view.
-      let candidate: (typeof predictions)[number] | undefined;
+      let candidate: { class: string; score: number; bbox: number[] } | undefined;
       for (let attempt = 0; attempt < 4; attempt++) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const predictions = await model.detect(canvas, 15, 0.18);
