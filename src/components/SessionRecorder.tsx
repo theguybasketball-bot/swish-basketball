@@ -460,6 +460,7 @@ export default function SessionRecorder() {
       // A short rolling history allows partially occluded basketballs to be
       // confirmed across frames instead of requiring a perfect single-frame view.
       const setupBallHistory: { x: number; y: number; w: number; h: number; at: number }[] = [];
+      let previousBallDetection: { x: number; y: number; r: number; at: number } | null = null;
       while (alive) {
         const v = videoRef.current;
         if (v && v.readyState >= 2) {
@@ -470,6 +471,7 @@ export default function SessionRecorder() {
             const persons: PersonObs[] = [];
             let ballPred: { bbox: [number, number, number, number]; score: number } | null = null;
             let setupBallPred: { bbox: [number, number, number, number]; score: number } | null = null;
+            let ballPredRank = -Infinity;
             for (const p of preds) {
               if (p.class === "person") {
                 persons.push({
@@ -487,9 +489,25 @@ export default function SessionRecorder() {
                   (!setupBallPred || p.score > setupBallPred.score)) {
                   setupBallPred = { bbox: p.bbox, score: p.score };
                 }
-                // Keep the stricter threshold for live shot events.
-                if (p.score >= 0.55 && ratio >= 0.62 && ratio <= 1.6 &&
-                  (!ballPred || p.score > ballPred.score)) {
+                // Associate detections with the previous ball position when possible.
+                // COCO can return several "sports ball" boxes; continuity helps avoid
+                // jumping to a different ball or a round background object.
+                const bx = (p.bbox[0] + p.bbox[2] / 2) / COCO_W;
+                const by = (p.bbox[1] + p.bbox[3] / 2) / COCO_W;
+                const br = (p.bbox[2] + p.bbox[3]) / 4 / COCO_W;
+                const previousAge = previousBallDetection ? now - previousBallDetection.at : Infinity;
+                const continuityLimit = previousBallDetection
+                  ? Math.max(0.035, previousBallDetection.r * 4)
+                  : 0;
+                const continuityDistance = previousBallDetection && previousAge <= 700
+                  ? Math.hypot(bx - previousBallDetection.x, by - previousBallDetection.y)
+                  : Infinity;
+                const continuityBonus = continuityDistance <= continuityLimit
+                  ? 0.22 * (1 - continuityDistance / continuityLimit)
+                  : 0;
+                const rank = p.score + continuityBonus;
+                if (p.score >= 0.45 && ratio >= 0.55 && ratio <= 1.8 && rank > ballPredRank) {
+                  ballPredRank = rank;
                   ballPred = { bbox: p.bbox, score: p.score };
                 }
               }
@@ -526,15 +544,16 @@ export default function SessionRecorder() {
             }
             if (ballPred) {
               const [x, y, w, h] = ballPred.bbox;
-              cocoBallRef.current = {
-                obs: {
-                  x: (x + w / 2) / COCO_W,
-                  y: (y + h / 2) / COCO_W,
-                  r: (w + h) / 4 / COCO_W,
-                  src: "ai",
-                },
-                at: now,
+              const obs = {
+                x: (x + w / 2) / COCO_W,
+                y: (y + h / 2) / COCO_W,
+                r: (w + h) / 4 / COCO_W,
+                src: "ai" as const,
               };
+              previousBallDetection = { x: obs.x, y: obs.y, r: obs.r, at: now };
+              cocoBallRef.current = { obs, at: now };
+            } else if (previousBallDetection && now - previousBallDetection.at > 700) {
+              previousBallDetection = null;
             }
           } catch {
             /* skip frame */
