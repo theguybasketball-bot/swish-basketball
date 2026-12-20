@@ -10,6 +10,7 @@ import {
   type Zone,
 } from "@/lib/types";
 import { ColorBallDetector } from "@/lib/vision/ballDetector";
+import { findRim } from "@/lib/vision/orange";
 import { loadCoco } from "@/lib/vision/coco";
 import { computeRidges, fitArc } from "@/lib/vision/courtFit";
 import {
@@ -564,101 +565,65 @@ export default function SessionRecorder() {
 
     setScanningCourt(true);
     setCourtDetected(false);
-    setLineStatus("AI is checking the hoop, court and three-point area…");
+    setLineStatus("Scanning camera frames for a real hoop…");
     try {
+      // Create the scan canvas here instead of depending on the animation loop
+      // having initialized procRef first. This prevents the Scan button from
+      // silently doing nothing during camera startup.
       const canvas = document.createElement("canvas");
       canvas.width = PROC_W;
       canvas.height = Math.max(1, Math.round(PROC_W * video.videoHeight / video.videoWidth));
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) throw new Error("Could not prepare the camera frame.");
-
-      type Candidate = { className: string; confidence: number; x: number; y: number; w: number; h: number };
-      const frameResults: Candidate[][] = [];
-      let finalFrame: ImageData | null = null;
-
-      // Three independent stills reduce one-frame false positives without
-      // continuously uploading the live video stream.
-      for (let i = 0; i < 3; i++) {
-        if (video.readyState < 2) throw new Error("Camera feed was interrupted. Reopen the camera and retry.");
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        finalFrame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const jpeg = canvas.toDataURL("image/jpeg", 0.72).split(",")[1];
-        if (!jpeg) throw new Error("Could not capture a camera frame.");
-
-        const response = await fetch("/api/vision/court", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: jpeg, width: canvas.width, height: canvas.height }),
-        });
-        const payload = (await response.json()) as { error?: string; predictions?: Candidate[] };
-        if (!response.ok) throw new Error(payload.error || "Court AI could not analyse the camera.");
-        frameResults.push(Array.isArray(payload.predictions) ? payload.predictions : []);
-        setLineStatus(`AI court scan: checking frame ${i + 1}/3…`);
-        if (i < 2) await new Promise((resolve) => setTimeout(resolve, 300));
+      if (!ctx) {
+        setLineStatus("Court scanner could not start. Please try again.");
+        return;
       }
 
-      const best = (predictions: Candidate[], test: (name: string) => boolean) =>
-        predictions
-          .filter((p) => test(p.className.toLowerCase().replace(/[^a-z0-9]/g, "")))
-          .sort((a, b) => b.confidence - a.confidence)[0] ?? null;
+      const candidates: { x: number; y: number; d: number }[] = [];
+      let finalFrame: ImageData | null = null;
+      for (let i = 0; i < 16; i++) {
+        if (video.readyState >= 2) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          finalFrame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const candidate = findRim(finalFrame);
+          if (candidate) candidates.push(candidate);
+        }
+        setLineStatus(`Checking hoop consistency… ${i + 1}/16 frames`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
 
-      const hoops = frameResults.map((items) =>
-        best(items, (name) => name.includes("hoop") || name.includes("rim")),
-      ).filter((p): p is Candidate => !!p);
-      const courts = frameResults.map((items) =>
-        best(items, (name) => name.includes("court") && !name.includes("3pt")),
-      ).filter((p): p is Candidate => !!p);
-      const threePointAreas = frameResults.map((items) =>
-        best(items, (name) =>
-          name.includes("3ptarea") ||
-          name.includes("threepointline") ||
-          name.includes("threepointarea") ||
-          name.includes("3pointline") ||
-          name.includes("3pointarea"),
-        ),
-      ).filter((p): p is Candidate => !!p);
-
-      if (hoops.length < 2 || courts.length < 2) {
-        setLineStatus(
-          hoops.length < 2
-            ? "AI could not confirm a basketball hoop in the camera view. Keep the actual hoop visible, steady the phone and scan again."
-            : "AI could not confirm the basketball court. Include more of the playing surface and court markings, then scan again.",
-        );
+      if (!finalFrame || candidates.length < 10) {
+        setLineStatus("No stable hoop found. Aim the camera so the actual rim and backboard are clearly visible, then scan again.");
         return;
       }
 
       const median = (values: number[]) => {
-        const sorted = [...values].sort((a, b) => a - b);
+        const sorted = [...values].sort((x, y) => x - y);
         return sorted[Math.floor(sorted.length / 2)];
       };
       const rim = {
-        x: median(hoops.map((p) => p.x)),
-        y: median(hoops.map((p) => p.y)),
-        d: median(hoops.map((p) => Math.max(p.w, p.h) * 0.72)),
+        x: median(candidates.map((c) => c.x)),
+        y: median(candidates.map((c) => c.y)),
+        d: median(candidates.map((c) => c.d)),
       };
-      const stableHoops = hoops.filter((p) =>
-        Math.hypot(p.x - rim.x, p.y - rim.y) <= Math.max(0.025, rim.d * 0.55),
+      const stable = candidates.filter((c) =>
+        Math.hypot(c.x - rim.x, c.y - rim.y) <= Math.max(0.012, rim.d * 0.45) &&
+        Math.abs(c.d - rim.d) <= Math.max(0.008, rim.d * 0.3),
       );
-      if (stableHoops.length < 2 || rim.d < 0.008 || rim.d > 0.35) {
-        setLineStatus("AI saw a possible hoop, but its position was not stable across frames. Hold the camera steady and scan again.");
+      if (stable.length < 10) {
+        setLineStatus("The orange shape is not stable enough to confirm as a hoop. Keep the real rim and backboard in view and try again.");
         return;
       }
 
-      const fit = finalFrame ? fitArc(computeRidges(finalFrame), rim) : null;
-      const arc = fit?.detected ? fit.arc : courtRef.current.arc;
-      updateCourt(() => ({ rim, arc }));
+      const fit = fitArc(computeRidges(finalFrame), rim);
+      updateCourt(() => ({ rim, arc: fit.arc }));
       setCourtDetected(true);
-
-      if (threePointAreas.length >= 2 && fit?.detected) {
-        setLineStatus("AI confirmed the hoop and court, and found the three-point area. Check the overlay before starting.");
-      } else if (fit?.detected) {
-        setLineStatus("AI confirmed the hoop and court. The three-point line was estimated from the camera image; its distance reading may need checking.");
-      } else {
-        setLineStatus("AI confirmed the hoop and court, but could not verify the three-point line. Shot tracking can start, but 3PT distance classification may be inaccurate.");
-      }
-    } catch (e) {
+      setLineStatus(fit.detected
+        ? "Hoop found consistently. Court-line estimate found too; check the camera view before starting."
+        : "Hoop found consistently, but the three-point line could not be confirmed. Distance estimates may be less accurate.");
+    } catch {
       setCourtDetected(false);
-      setLineStatus(e instanceof Error ? e.message : "Court AI scan failed. Check the connection and try again.");
+      setLineStatus("Court scan failed while analysing the camera. Try again with the camera steady and the hoop visible.");
     } finally {
       setScanningCourt(false);
     }
